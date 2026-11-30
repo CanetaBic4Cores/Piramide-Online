@@ -23,10 +23,10 @@ input{font:inherit;padding:8px;border-radius:8px;border:1px solid var(--b);backg
 <div class="f"><input id="name" maxlength="16" placeholder="Seu nome"><button class="p" id="go">Entrar</button></div></div>
 <div id="game" class="hide">
  <div class="card">💰 <b id="cash"></b> • Em circulação: <span id="tot"></span> • Online: <span id="cnt"></span></div>
- <div class="f" id="rooms"></div><div id="lobby"><div id="hud"></div></div>
- <div class="f"><button id="hit">👊 Bater (Espaço)</button><button id="mic">🎤 Ligar voz</button><button class="on" data-p="chat">Chat</button><button data-p="co">Empresas</button><button data-p="game">Jogos</button><button data-p="look">🎨 Visual</button><button data-p="cheat" id="chbtn" class="hide">🕹️ Trapaças</button></div>
+ <div class="f" id="rooms"></div><div id="lobby"><canvas id="chart" style="display:none;position:absolute;inset:0;width:100%;height:100%;background:#0d1117"></canvas><div id="hud"></div></div>
+ <div class="f"><button id="hit">👊 Bater (Espaço)</button><button id="mic">🎤 Ligar voz</button><button class="on" data-p="chat">Chat</button><button data-p="co">Empresas</button><button data-p="game">Jogos</button><button data-p="stock">📈 Ações</button><button data-p="look">🎨 Visual</button><button data-p="cheat" id="chbtn" class="hide">🕹️ Trapaças</button></div>
  <div id="p-chat" class="card"><div id="log"></div><input id="msg" maxlength="200" placeholder="Mensagem (Enter)"></div>
- <div id="p-co" class="hide"><div id="own"></div><div id="cos"></div></div><div id="p-game" class="card hide"></div><div id="p-cheat" class="card hide"></div><div id="p-look" class="card hide"></div>
+ <div id="p-co" class="hide"><div id="own"></div><div id="cos"></div></div><div id="p-game" class="card hide"></div><div id="p-cheat" class="card hide"></div><div id="p-look" class="card hide"></div><div id="p-stock" class="card hide"></div>
 </div></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script>
@@ -36,14 +36,15 @@ let priv={rep:50,bank:0,inc:0,up:{},pend:[],bj:null},room='lobby',statics=[],bui
 const send=m=>ws&&ws.readyState==1&&ws.send(JSON.stringify(m));
 const line=(t,who)=>{const d=h('div');if(who)d.append(h('b',{},who+': '));d.append(t);$('log').append(d);$('log').scrollTop=1e6};
 function connect(name){
- ws=new WebSocket((location.protocol=='https:'?'wss://':'ws://')+location.host);
- ws.onopen=()=>send({t:'join',name,token:localStorage.getItem('tk')});
- ws.onmessage=e=>{const m=JSON.parse(e.data);
+ if(ws&&ws.readyState<=1)return;
+ const s=ws=new WebSocket((location.protocol=='https:'?'wss://':'ws://')+location.host);
+ s.onopen=()=>send({t:'join',name,token:localStorage.getItem('tk')});
+ s.onmessage=e=>{if(s!==ws)return;const m=JSON.parse(e.data);
   if(m.t=='me'){me=m.id;localStorage.setItem('tk',m.token);$('login').classList.add('hide');$('game').classList.remove('hide');init3d()}
   else if(m.t=='s')snap(m);else if(m.t=='co'){cos=m.list;drawCo();drawPriv()}
-  else if(m.t=='me2'){priv=m;drawPriv()}else if(m.t=='slot'){lastSlot=m.r.join(' ')+' — '+m.text;drawPriv()}else if(m.t=='feed')line(m.text);else if(m.t=='chat')line(m.text,m.name);
+  else if(m.t=='mk')onMk(m);else if(m.t=='me2'){priv=m;drawPriv()}else if(m.t=='slot'){lastSlot=m.r.join(' ')+' — '+m.text;drawPriv()}else if(m.t=='feed')line(m.text);else if(m.t=='chat')line(m.text,m.name);
   else if(m.t=='hit'){if(m.v==me)flash=15}else if(m.t=='err')alert(m.text);else if(m.t=='sig')onSig(m.from,m.d)};
- ws.onclose=()=>setTimeout(()=>connect(name),2000);
+ s.onclose=e=>{if(s!==ws)return;if(e.code==4000){alert('Este jogador foi aberto em outra aba. Esta aba foi desconectada.');return}setTimeout(()=>connect(name),2000)};
 }
 /* ---------- avatar: cabeça = esfera cortada que abre ao falar ---------- */
 function av(c){
@@ -59,7 +60,7 @@ function av(c){
 }
 function mkTag(t,bg){const d=h('div',{className:'tag',textContent:t});if(bg)d.style.background=bg;$('lobby').append(d);return d}
 const V=()=>new THREE.Vector3();
-function place(pos,d,dy){const v=V().copy(pos);v.y+=dy;v.project(cam);const L=$('lobby');d.style.left=(v.x*.5+.5)*L.clientWidth+'px';d.style.top=(-v.y*.5+.5)*L.clientHeight+'px';d.style.display=v.z<1?'':'none'}
+function place(pos,d,dy){if(room=='bolsa'){d.style.display='none';return}const v=V().copy(pos);v.y+=dy;v.project(cam);const L=$('lobby');d.style.left=(v.x*.5+.5)*L.clientWidth+'px';d.style.top=(-v.y*.5+.5)*L.clientHeight+'px';d.style.display=v.z<1?'':'none'}
 function init3d(){
  if(started)return;started=1;const el=$('lobby'),W=el.clientWidth,H=el.clientHeight;
  sc=new THREE.Scene();sc.background=new THREE.Color(0x1b2430);cam=new THREE.PerspectiveCamera(60,W/H,.1,100);
@@ -80,7 +81,7 @@ function init3d(){
    p.tag.textContent=p.name+(id==me?'':' • '+R(p.cash));place(p.a.position,p.tag,2)}
   G.forEach(g=>place(g.a.position,g.t,2));
   rn.domElement.style.filter=flash>0?(flash--,'sepia(1) saturate(4) hue-rotate(-40deg)'):'';
-  rn.render(sc,cam)})(last);
+  if(room!='bolsa')rn.render(sc,cam)})(last);
 }
 function snap(m){
  if(!sc)return;if(m.r!==room||!built){room=m.r;built=1;buildRoom(room)}const seen={};
@@ -89,7 +90,7 @@ function snap(m){
    p=P[id]={a:av(c),tag:mkTag(name),x,z,ry,open:0};if(id!=me&&!pcs[id])peer(id)}
   p.tx=x;p.tz=z;p.try=ry;p.sp=sp;p.name=name;p.cash=cash;
   const sg=shirt+skin+acc+tier;if(p.sg!==sg){p.sg=sg;setLook(p.a,shirt,skin,acc,tier)}
-  if(id==me){jailed=jl;$('cash').textContent=R(cash)}});
+  if(id==me){jailed=jl;$('cash').textContent=R(cash);if(Math.hypot(p.x-x,p.z-z)>3){p.x=x;p.z=z}}});
  for(const id in P)if(!seen[id]){sc.remove(P[id].a);P[id].tag.remove();delete P[id];if(pcs[id]){pcs[id].close();delete pcs[id]}}
  while(G.length<m.g.length)G.push({a:av(0x111111),t:mkTag('🛡️ Segurança','#b00000cc')});while(G.length>m.g.length){const g=G.pop();sc.remove(g.a);g.t.remove()}m.g.forEach(([x,z],i)=>G[i].a.position.set(x,0,z));
  const cs={};m.c.forEach(([id,x,z])=>{cs[id]=1;if(!CM[id]){const c=new THREE.Mesh(new THREE.CylinderGeometry(.25,.25,.06,16),new THREE.MeshLambertMaterial({color:0xffd54a}));sc.add(c);CM[id]=c}CM[id].position.set(x,.1,z)});
@@ -129,7 +130,7 @@ function drawCo(){
  cos.forEach(c=>{const mine=c.o==me,my=c.inv[me]||0;
   const row=h('div',{className:'f'});
   if(!mine){row.append(btn('📈 Investir',()=>ask('Investir quanto?',v=>send({t:'inv',to:c.o,amount:v}))));if(my)row.append(btn('↩️ Resgatar',()=>send({t:'res',to:c.o})))}
-  else row.append(btn('🤝 Pagar dividendos (ajudar)',()=>ask('Quanto pagar (sai do seu dinheiro)?',v=>send({t:'div',amount:v}))),btn('💀 Golpe: sacar o caixa',()=>send({t:'golpe'})));
+  else row.append(btn('🤝 Pagar dividendos (ajudar)',()=>ask('Quanto pagar (sai do seu dinheiro)?',v=>send({t:'div',amount:v}))),btn('💀 Golpe: sacar o caixa',()=>send({t:'golpe'})),c.pub?h('span',{className:'m',textContent:'📈 Empresa pública ('+('P'+c.o)+')'}):btn('📣 Abrir capital na Bolsa',()=>send({t:'ipo'})));
   box.append(h('div',{className:'card'},h('b',{},c.name),' — de '+c.on+(mine?' (você)':''),h('div',{className:'m'},'Caixa: '+R(c.tre)+' • Seu aporte: '+R(my)),row))});
 }
 /* ---------- salas, negócios, banco e jogos ---------- */
@@ -138,9 +139,9 @@ const RKS=[['bala','Revender bala na feira',10,1.15],['muamba','Muamba paraguaia
 const cs=c=>c==1?'A':c>10?'JQK'[c-11]:c;
 const val=h=>{let s=0,a=0;h.forEach(c=>{s+=c>10?10:c==1?11:c;if(c==1)a++});while(s>21&&a){s-=10;a--}return s};
 let lastSlot='';
-const HUDS={lobby:'WASD: andar • Espaço/👊: bater • Seguranças vigiam num raio curto: ataque nos cantos • Moedas no chão: pegue!',cassino:'🎰 Cassino: abra a aba Jogos • Seguranças vigiam aqui também',clube:'🕶️ Clube Secreto: roleta na aba Jogos • Ringue de luta no centro, SEM seguranças: brigue (Espaço)'};
+const HUDS={bolsa:'📈 Bolsa de valores: gráfico ao vivo • use a aba Ações para negociar e filtrar empresas',lobby:'WASD: andar • Espaço/👊: bater • Seguranças vigiam num raio curto: ataque nos cantos • Moedas no chão: pegue!',cassino:'🎰 Cassino: abra a aba Jogos • Seguranças vigiam aqui também',clube:'🕶️ Clube Secreto: roleta na aba Jogos • Ringue de luta no centro, SEM seguranças: brigue (Espaço)'};
 function buildRoom(r){
- statics.forEach(m=>sc.remove(m));statics=[];const T=THREE,M=c=>new T.MeshLambertMaterial({color:c});
+ statics.forEach(m=>sc.remove(m));statics=[];$('chart').style.display=r=='bolsa'?'block':'none';rn.domElement.style.display=r=='bolsa'?'none':'block';if(r=='bolsa'){document.querySelector('[data-p=stock]').click();drawChart();return}const T=THREE,M=c=>new T.MeshLambertMaterial({color:c});
  const box=(w,hh,d,c,x,y,z)=>{const m=new T.Mesh(new T.BoxGeometry(w,hh,d),M(c));m.position.set(x,y,z);sc.add(m);statics.push(m)};
  const pal={lobby:[0x8a6a4a,0xd8d2c4,0x1b2430],cassino:[0x3a1050,0x6a2a8a,0x120818],clube:[0x3a0a0a,0x1a0505,0x080202]}[r];
  sc.background=new T.Color(pal[2]);
@@ -153,7 +154,7 @@ function buildRoom(r){
 function drawPriv(){
  const cur=priv.room||room;
  const rb=$('rooms');rb.textContent='';
- [['lobby','🏢 Lobby'],['cassino','🎰 Cassino'],...(priv.rep<30||priv.vip?[['clube','🕶️ Clube Secreto']]:[])].forEach(([r,n])=>{const b=btn(n,()=>send({t:'room',r}));if(r==cur)b.classList.add('on');rb.append(b)});
+ [['lobby','🏢 Lobby'],['cassino','🎰 Cassino'],['bolsa','📈 Bolsa'],...(priv.rep<30||priv.vip?[['clube','🕶️ Clube Secreto']]:[])].forEach(([r,n])=>{const b=btn(n,()=>send({t:'room',r}));if(r==cur)b.classList.add('on');rb.append(b)});
  const own=$('own');own.textContent='';
  own.append(h('div',{className:'card'},h('b',{},'🏦 Banco Central'),h('div',{className:'m'},'Guardado: '+R(priv.bank)+'. Sem risco e sem rendimento: o dinheiro só fica seguro.'),
   h('div',{className:'f'},btn('Depositar',()=>ask('Depositar quanto?',v=>send({t:'dep',amount:v}))),btn('Sacar',()=>ask('Sacar quanto?',v=>send({t:'wd',amount:v}))))));
@@ -165,7 +166,7 @@ function drawPriv(){
   RKS.forEach(([k,n,rk,x])=>c.append(btn(n+' • risco '+rk+'% • retorno x'+(1+(x-1)*(priv.rm||1)).toFixed(2).replace('.',','),()=>ask('Quanto investir?',v=>send({t:'risk',k,amount:v})))));
   priv.pend.forEach(p=>c.append(h('div',{className:'m'},'⏳ '+p.n+' ('+p.left+'s)')));
   own.append(c)}
- drawLook();$('chbtn').classList.toggle('hide',!priv.cheat);
+ updStock();drawLook();$('chbtn').classList.toggle('hide',!priv.cheat);
  const ch=$('p-cheat');ch.textContent='';
  if(priv.cheat)ch.append(h('b',{},'🕹️ Menu de trapaças'),h('div',{className:'f'},btn('💰 +R$ 100.000',()=>send({t:'cheat',k:'money'})),btn('⭐ Reputação 0',()=>send({t:'cheat',k:'rep0'})),btn('⭐ Reputação 100',()=>send({t:'cheat',k:'rep100'})),btn((priv.lucky?'✅':'⬜')+' Sorte garantida',()=>send({t:'cheat',k:'lucky'})),btn((priv.vip?'✅':'⬜')+' Acesso ao Clube Secreto',()=>send({t:'cheat',k:'vip'}))));
  const g=$('p-game');g.textContent='';
@@ -202,9 +203,53 @@ function drawLook(){
  const sel=h('select',{onchange:e=>{L.acc=e.target.value;up()}});ACCS.forEach(([v,n])=>{const o=h('option',{value:v,textContent:n});if(v==L.acc)o.selected=true;sel.append(o)});
  b.append(h('b',{},'🎨 Seu personagem'),h('div',{className:'m'},'Cor da camisa'),ci,h('div',{className:'m'},'Tom de pele'),sw,h('div',{className:'m'},'Acessório de cabeça'),sel,h('div',{className:'m',textContent:'🎩 Cartola automática com R$ 2.000 ou mais (carteira + banco) • 🧐 Monóculo com R$ 5.000 ou mais'}));
 }
+/* ---------- bolsa ---------- */
+let MK={},hid=new Set(),ssym='',sq=1;
+const R2=n=>'R$ '+n.toFixed(2).replace('.',',');
+function onMk(m){
+ if(m.full){MK={};m.s.forEach(s=>MK[s.sym]={...s,price:s.hist[s.hist.length-1]});buildStock()}
+ else for(const k in m.p){const s=MK[k];if(s){s.hist.push(m.p[k]);if(s.hist.length>240)s.hist.shift();s.price=m.p[k]}}
+ updStock();drawChart();
+}
+function buildStock(){
+ const b=$('p-stock');b.textContent='';if(!MK[ssym])ssym=Object.keys(MK)[0]||'';
+ b.append(h('b',{},'📈 Bolsa de Valores'),h('div',{className:'m'},'Filtrar empresas no gráfico:'));
+ const fl=h('div',{className:'f'});
+ Object.values(MK).forEach(s=>{const cb=h('input',{type:'checkbox',checked:!hid.has(s.sym),onchange:e=>{e.target.checked?hid.delete(s.sym):hid.add(s.sym);drawChart()}});cb.style.width='auto';fl.append(h('label',{className:'m'},cb,' '+s.sym+' '))});
+ const sel=h('select',{onchange:e=>{ssym=e.target.value;updStock()}});
+ Object.values(MK).forEach(s=>sel.append(h('option',{value:s.sym,textContent:s.sym+' — '+s.name+(s.npc?'':' (jogador)'),selected:s.sym==ssym})));
+ const q=h('input',{type:'number',min:1,value:sq,oninput:e=>{sq=+e.target.value}});q.style.maxWidth='90px';
+ const o=a=>()=>send({t:'trade',a,sym:ssym,qty:sq});
+ b.append(fl,h('div',{className:'m'},'Negociar:'),sel,h('div',{className:'f'},q,btn('Comprar',o('buy')),btn('Vender',o('sell')),btn('Short',o('short')),btn('Cobrir short',o('cover'))),
+  h('div',{id:'sinfo',className:'m'}),h('div',{className:'m'},'Short = apostar na queda: você deposita o valor como garantia, ganha se o preço cair e perde se subir. Se a ação subir 80%, a posição é liquidada (margin call).'),h('b',{},'Minha carteira'),h('div',{id:'sport',className:'m'}));
+}
+function updStock(){
+ const i=$('sinfo');if(!i)return;const s=MK[ssym];
+ i.textContent=s?s.name+': '+R2(s.price)+(s.owner?' (empresa de '+s.on+')':''):'';
+ const pt=$('sport');pt.textContent='';let any=0;
+ for(const k in (priv.pos||{})){const p=priv.pos[k],st=MK[k];if(!st)continue;any=1;
+  const pnl=p.q>0?(st.price-p.e)*p.q:(p.e-st.price)*-p.q;
+  pt.append(h('div',{textContent:k+': '+(p.q>0?'comprado ':'short ')+Math.abs(p.q)+' @ '+R2(p.e)+' • atual '+R2(st.price)+' • resultado '+(pnl>=0?'+':'')+R2(pnl)}))}
+ if(!any)pt.textContent='Nenhuma posição aberta.';
+}
+function drawChart(){
+ if(room!='bolsa')return;const c=$('chart'),dpr=devicePixelRatio||1,W=c.clientWidth,H=c.clientHeight;if(!W)return;
+ c.width=W*dpr;c.height=H*dpr;const x=c.getContext('2d');x.scale(dpr,dpr);x.fillStyle='#0d1117';x.fillRect(0,0,W,H);
+ const list=Object.values(MK).filter(s=>!hid.has(s.sym)&&s.hist.length>1);
+ x.font='12px sans-serif';
+ if(!list.length){x.fillStyle='#fff';x.fillText('Nenhuma empresa para mostrar.',20,30);return}
+ let lo=Infinity,hi=-Infinity;list.forEach(s=>s.hist.forEach(v=>{lo=Math.min(lo,v);hi=Math.max(hi,v)}));
+ const pad=(hi-lo)*.1||1;lo-=pad;hi+=pad;const L=46,RR=110,T=14,B=14,N=240;
+ const X=(i,n)=>L+(W-L-RR)*((N-n+i)/(N-1)),Y=v=>T+(H-T-B)*(1-(v-lo)/(hi-lo));
+ x.strokeStyle='#ffffff22';x.fillStyle='#8b949e';
+ for(let k=0;k<=4;k++){const v=lo+(hi-lo)*k/4,y=Y(v);x.beginPath();x.moveTo(L,y);x.lineTo(W-RR,y);x.stroke();x.fillText(v.toFixed(1),4,y+4)}
+ list.forEach(s=>{const n=s.hist.length;x.lineWidth=2;
+  for(let i=1;i<n;i++){const a=s.hist[i-1],b=s.hist[i];x.strokeStyle=b>a?'#2ecc71':b<a?'#ff4d4f':'#ffffff';x.beginPath();x.moveTo(X(i-1,n),Y(a));x.lineTo(X(i,n),Y(b));x.stroke()}
+  const last=s.hist[n-1],first=s.hist[0];x.fillStyle=last>first?'#2ecc71':last<first?'#ff4d4f':'#ffffff';x.fillText(s.sym+' '+last.toFixed(2),W-RR+6,Y(last)+4)});
+}
 /* ---------- controles ---------- */
-$('go').onclick=()=>connect($('name').value||'Jogador');
-document.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-p]').forEach(x=>x.classList.toggle('on',x==b));['chat','co','game','cheat','look'].forEach(x=>$('p-'+x).classList.toggle('hide',b.dataset.p!=x))});
+$('go').onclick=()=>{$('go').disabled=true;connect($('name').value||'Jogador')};
+document.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-p]').forEach(x=>x.classList.toggle('on',x==b));['chat','co','game','cheat','look','stock'].forEach(x=>$('p-'+x).classList.toggle('hide',b.dataset.p!=x))});
 $('hit').onclick=()=>send({t:'hit'});
 onkeydown=e=>{if(document.activeElement.tagName=='INPUT')return;keys[e.key.toLowerCase()]=1;if(e.key==' '){e.preventDefault();send({t:'hit'})}};
 onkeyup=e=>{keys[e.key.toLowerCase()]=0};
