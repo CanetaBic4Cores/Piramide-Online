@@ -1,11 +1,16 @@
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 const START = 1000, HIT = 1.9, SEE = 6.5;
+const GR = new Set(['lobby', 'cassino']);                 // salas com seguranças
+const ROOMS = new Set(['lobby', 'cassino', 'ringue', 'clube']);
+const UP = { loja: [300, 3], esc: [1000, 12], fab: [3000, 40] };            // custo, renda por 10s
+const RK = { bala: [10, 1.15, 'Revender bala na feira'], muamba: [45, 2.2, 'Muamba paraguaia na 25 de Março'],
+  cripto: [70, 4, 'Cripto duvidosa'], carga: [85, 8, 'Carga misteriosa do porto'] };  // risco %, multiplicador
 const page = fs.readFileSync(path.join(__dirname, 'public', 'index.html'));
 const server = http.createServer((q, r) => { r.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); r.end(page); });
 const wss = new WebSocketServer({ server });
 const tokens = new Map(), byId = new Map(), cos = new Map();
-let coins = [], cid = 0;
+let coins = [], cid = 0, tk = 0;
 const guards = [0, 1].map(i => ({ x: i ? -7 : 7, z: i ? -4 : 4, tx: 0, tz: 0 }));
 const rnd = (a, b) => a + Math.random() * (b - a);
 const send = (ws, m) => ws && ws.readyState === 1 && ws.send(JSON.stringify(m));
@@ -13,7 +18,29 @@ const all = m => wss.clients.forEach(c => send(c, m));
 const feed = t => all({ t: 'feed', text: t });
 const money = n => 'R$ ' + n.toLocaleString('pt-BR');
 const online = () => [...byId.values()].filter(p => p.ws);
-const drop = (x, z, v, from) => { if (v > 0) coins.push({ id: ++cid, x: x + rnd(-.5, .5), z: z + rnd(-.5, .5), v, age: 0, from }); };
+const drop = (x, z, v, from, room) => { if (v > 0) coins.push({ id: ++cid, x: x + rnd(-.5, .5), z: z + rnd(-.5, .5), v, age: 0, from, room }); };
+const incOf = p => Object.keys((cos.get(p.id) || { up: {} }).up).reduce((s, k) => s + UP[k][1], 0);
+const card = () => 1 + Math.floor(Math.random() * 13);
+const val = h => { let s = 0, a = 0; for (const c of h) { s += c > 10 ? 10 : c === 1 ? 11 : c; if (c === 1) a++; } while (s > 21 && a) { s -= 10; a--; } return s; };
+const rep = (p, d) => { p.rep = Math.max(0, Math.min(100, p.rep + d)); };
+function bjEnd(p, how) {
+  const b = p.bj; b.done = 1; let pay = 0;
+  if (how === 'bust') b.msg = 'Estourou! A casa ganhou.';
+  else {
+    while (val(b.d) < 17) b.d.push(card());
+    const pv = val(b.p), dv = val(b.d);
+    if (how === 'bj' && dv !== 21) { pay = Math.floor(b.bet * 2.5); b.msg = 'Blackjack! Paga 3:2'; }
+    else if (dv > 21 || pv > dv) { pay = b.bet * 2; b.msg = 'Você ganhou!'; }
+    else if (pv === dv) { pay = b.bet; b.msg = 'Empate, aposta devolvida.'; }
+    else b.msg = 'A casa ganhou.';
+  }
+  p.cash += pay;
+  if (pay - b.bet >= 200) feed(`🃏 ${p.name} ganhou ${money(pay - b.bet)} no blackjack!`);
+}
+const priv = p => ({ t: 'me2', rep: p.rep, bank: p.bank, inc: incOf(p), up: (cos.get(p.id) || {}).up || {}, room: p.room,
+  pend: p.pend.map(x => ({ n: x.n, left: Math.max(0, Math.ceil((x.at - Date.now()) / 1000)) })),
+  bj: p.bj && { p: p.bj.p, d: p.bj.done ? p.bj.d : [p.bj.d[0]], done: p.bj.done, msg: p.bj.msg, bet: p.bj.bet } });
+const pushPriv = p => send(p.ws, priv(p));
 function pushCo() {
   all({ t: 'co', list: [...cos].map(([o, c]) => ({ o, on: byId.get(o).name, name: c.name, tre: c.tre, inv: c.inv })) });
 }
@@ -29,14 +56,15 @@ wss.on('connection', ws => {
         if (byId.size >= 100) return fail('Sala cheia.');
         p = { token: crypto.randomUUID(), id: crypto.randomBytes(3).toString('hex'),
           name: String(m.name || 'Jogador').trim().slice(0, 16) || 'Jogador',
-          x: 0, z: 5, ry: 0, cash: START, jail: 0, warn: 0, sp: 0, talk: 0, last: 0, ws: null };
+          x: 0, z: 5, ry: 0, cash: START, bank: 0, rep: 50, room: 'lobby', pend: [], bj: null,
+          jail: 0, warn: 0, sp: 0, talk: 0, last: 0, ws: null };
         tokens.set(p.token, p); byId.set(p.id, p);
         feed(`${p.name} entrou com ${money(START)}`);
       }
       if (p.ws && p.ws !== ws) p.ws.close();
       p.ws = ws; me = p;
       send(ws, { t: 'me', id: p.id, token: p.token });
-      return pushCo();
+      pushPriv(p); return pushCo();
     }
     if (!me) return;
     if (m.t === 'mv') {
@@ -49,28 +77,82 @@ wss.on('connection', ws => {
       const text = String(m.text || '').trim().slice(0, 200);
       if (text) { me.talk = 60; all({ t: 'chat', name: me.name, text }); } return;
     }
+    if (m.t === 'room') {
+      if (!ROOMS.has(m.r) || me.jail > 0) return;
+      if (m.r === 'clube' && me.rep >= 30) return fail('Acesso negado. 🕶️');
+      me.room = m.r; me.x = 0; me.z = 6; return pushPriv(me);
+    }
     if (m.t === 'hit') {
       const now = Date.now();
       if (me.jail > 0 || now - me.last < 400) return; me.last = now;
       let tg = null, bd = HIT;
-      for (const p of online()) if (p !== me && p.jail <= 0) { const d = Math.hypot(p.x - me.x, p.z - me.z); if (d < bd) { bd = d; tg = p; } }
+      for (const p of online()) if (p !== me && p.room === me.room && p.jail <= 0) { const d = Math.hypot(p.x - me.x, p.z - me.z); if (d < bd) { bd = d; tg = p; } }
       if (!tg) return;
-      if (guards.some(g => Math.hypot(g.x - me.x, g.z - me.z) < SEE)) {
+      if (GR.has(me.room) && guards.some(g => Math.hypot(g.x - me.x, g.z - me.z) < SEE)) {
         if (++me.warn >= 3) {
           me.warn = 0; me.jail = 200; const f = Math.round(me.cash * .1); me.cash -= f; me.x = 0; me.z = 7.4;
-          drop(0, 7, f, me.id); feed(`🛡️ ${me.name} foi expulso por agressão. A multa (${money(f)}) caiu na entrada!`);
+          drop(0, 7, f, me.id, me.room); feed(`🛡️ ${me.name} foi expulso por agressão. A multa (${money(f)}) caiu na entrada!`);
         } else send(ws, { t: 'feed', text: `🛡️ Agressão bloqueada! Aviso ${me.warn}/3` });
         return;
       }
       const a = Math.min(tg.cash, Math.max(1, Math.round(tg.cash * rnd(.05, .1)))); if (a <= 0) return;
-      tg.cash -= a; drop(tg.x, tg.z, a, tg.id);
+      tg.cash -= a; drop(tg.x, tg.z, a, tg.id, tg.room);
+      if (GR.has(me.room)) rep(me, -3);
       all({ t: 'hit', a: me.id, v: tg.id });
       return feed(`👊 ${me.name} bateu em ${tg.name}! ${money(a)} caíram no chão`);
     }
-    // ----- empresas -----
     const a = Math.floor(Number(m.amount));
+    // ----- banco central -----
+    if (m.t === 'dep') { if (!(a > 0) || a > me.cash) return fail('Valor inválido.'); me.cash -= a; me.bank += a; return pushPriv(me); }
+    if (m.t === 'wd') { if (!(a > 0) || a > me.bank) return fail('Valor inválido.'); me.bank -= a; me.cash += a; return pushPriv(me); }
+    // ----- negócios próprios -----
+    if (m.t === 'up') {
+      const c = cos.get(me.id), u = UP[m.k]; if (!c || !u || c.up[m.k]) return fail('Indisponível.');
+      if (me.cash < u[0]) return fail('Dinheiro insuficiente.');
+      me.cash -= u[0]; c.up[m.k] = 1; return pushPriv(me);
+    }
+    if (m.t === 'risk') {
+      const r = RK[m.k]; if (!cos.has(me.id) || !r || !(a > 0) || a > me.cash) return fail('Operação inválida (você precisa de empresa e saldo).');
+      me.cash -= a; me.pend.push({ k: m.k, n: r[2], amt: a, at: Date.now() + 12000 });
+      return pushPriv(me);
+    }
+    // ----- jogos -----
+    if (m.t === 'slot') {
+      if (me.room !== 'cassino' || !(a > 0) || a > me.cash) return fail('Aposta inválida.');
+      me.cash -= a; const r = [0, 0, 0].map(() => Math.floor(Math.random() * 5)), S = ['🍒', '🍋', '🔔', '⭐', '7️⃣'];
+      let pay = 0, text = 'Perdeu.';
+      if (r[0] === r[1] && r[1] === r[2]) { pay = a * 15; text = 'JACKPOT! x15'; }
+      else if (r[0] === r[1] || r[1] === r[2] || r[0] === r[2]) { pay = Math.floor(a * .6); text = 'Par: devolve 60%'; }
+      me.cash += pay; send(ws, { t: 'slot', r: r.map(i => S[i]), text });
+      if (pay >= 1500) feed(`🎰 ${me.name} ganhou ${money(pay)} no caça-níquel!`);
+      return pushPriv(me);
+    }
+    if (m.t === 'bj') {
+      if (me.room !== 'cassino') return;
+      if (m.a === 'start') {
+        if ((me.bj && !me.bj.done) || !(a > 0) || a > me.cash) return fail('Aposta inválida.');
+        me.cash -= a; me.bj = { bet: a, p: [card(), card()], d: [card(), card()], done: 0, msg: '' };
+        if (val(me.bj.p) === 21) bjEnd(me, 'bj');
+      } else if (me.bj && !me.bj.done) {
+        if (m.a === 'hit') { me.bj.p.push(card()); if (val(me.bj.p) > 21) bjEnd(me, 'bust'); }
+        else if (m.a === 'stand') bjEnd(me, 'stand');
+      }
+      return pushPriv(me);
+    }
+    if (m.t === 'rr') {
+      if (me.room !== 'clube' || me.rep >= 30) return fail('Acesso negado.');
+      if (Math.random() < 1 / 6) { me.cash *= 6; feed(`🕶️ ${me.name} sobreviveu à roleta e multiplicou o dinheiro por 6!`); }
+      else {
+        const c = cos.get(me.id);
+        if (c) { for (const [id, s] of Object.entries(c.inv)) { const p = byId.get(id); if (p) p.cash += s; } cos.delete(me.id); }
+        me.cash = 0; me.pend = []; me.bj = null;
+        feed(`💥 ${me.name} perdeu na roleta: empresa extinta e o dinheiro voltou aos investidores!`);
+      }
+      pushPriv(me); return pushCo();
+    }
+    // ----- empresas -----
     if (m.t === 'co') {
-      if (!cos.has(me.id)) { const n = String(m.name || '').trim().slice(0, 24) || 'Empresa'; cos.set(me.id, { name: n, tre: 0, inv: {} }); feed(`🏢 ${me.name} abriu a empresa "${n}"`); }
+      if (!cos.has(me.id)) { const n = String(m.name || '').trim().slice(0, 24) || 'Empresa'; cos.set(me.id, { name: n, tre: 0, inv: {}, up: {} }); feed(`🏢 ${me.name} abriu a empresa "${n}"`); }
     } else if (m.t === 'inv') {
       const c = cos.get(m.to);
       if (!c || m.to === me.id || !(a > 0) || a > me.cash) return fail('Investimento inválido.');
@@ -86,18 +168,20 @@ wss.on('connection', ws => {
       const sum = Object.values(c.inv).reduce((x, y) => x + y, 0); if (!sum) return fail('Você não tem investidores.');
       let paid = 0;
       for (const [id, s] of Object.entries(c.inv)) { const part = Math.floor(a * s / sum), p = byId.get(id); if (p) { p.cash += part; paid += part; } }
-      me.cash -= paid; feed(`🤝 ${me.name} pagou ${money(paid)} de dividendos aos investidores de "${c.name}"`);
+      me.cash -= paid; if (paid > 0) rep(me, 5);
+      feed(`🤝 ${me.name} pagou ${money(paid)} de dividendos aos investidores de "${c.name}"`);
     } else if (m.t === 'golpe') {
       const c = cos.get(me.id); if (!c || c.tre <= 0) return fail('Não há caixa para sacar.');
-      const v = c.tre, n = Object.keys(c.inv).length; me.cash += v; c.tre = 0; c.inv = {};
+      const v = c.tre, n = Object.keys(c.inv).length; me.cash += v; c.tre = 0; c.inv = {}; rep(me, -30);
       feed(`💀 GOLPE! ${me.name} sumiu com ${money(v)} de ${n} investidor(es) da "${c.name}"`);
     } else return;
-    pushCo();
+    pushPriv(me); pushCo();
   });
   ws.on('close', () => { if (me && me.ws === ws) me.ws = null; });
 });
 
 setInterval(() => {
+  tk++;
   guards.forEach(g => {
     const dx = g.tx - g.x, dz = g.tz - g.z, d = Math.hypot(dx, dz);
     if (d < .3) { g.tx = rnd(-9, 9); g.tz = rnd(-7, 7); } else { g.x += dx / d * .15; g.z += dz / d * .15; }
@@ -107,16 +191,35 @@ setInterval(() => {
   coins = coins.filter(c => {
     c.age++;
     for (const p of ps) {
-      if (p.jail > 0 || (p.id === c.from && c.age < 60)) continue;
+      if (p.room !== c.room || p.jail > 0 || (p.id === c.from && c.age < 60)) continue;
       if (Math.hypot(p.x - c.x, p.z - c.z) < 1.1) { p.cash += c.v; return false; }
     }
     if (c.age > 600) { const o = byId.get(c.from); if (o) o.cash += c.v; return false; }
     return true;
   });
-  const tot = [...byId.values()].reduce((s, p) => s + p.cash, 0) + [...cos.values()].reduce((s, c) => s + c.tre, 0) + coins.reduce((s, c) => s + c.v, 0);
-  all({ t: 's', tot,
-    p: ps.map(p => [p.id, p.name, +p.x.toFixed(2), +p.z.toFixed(2), +p.ry.toFixed(2), p.cash, p.sp || p.talk > 0 ? 1 : 0, p.jail > 0 ? 1 : 0]),
-    g: guards.map(g => [+g.x.toFixed(2), +g.z.toFixed(2)]), c: coins.map(c => [c.id, +c.x.toFixed(2), +c.z.toFixed(2)]) });
+  if (tk % 200 === 0) for (const p of byId.values()) { const i = incOf(p); if (i) p.cash += i; }   // renda passiva
+  if (tk % 20 === 0) {
+    for (const p of byId.values()) {
+      const done = p.pend.filter(x => x.at <= Date.now()); if (!done.length) continue;
+      p.pend = p.pend.filter(x => x.at > Date.now());
+      for (const x of done) {
+        const r = RK[x.k];
+        if (Math.random() * 100 >= r[0]) { const g = Math.floor(x.amt * r[1]); p.cash += g; send(p.ws, { t: 'feed', text: `✅ ${x.n}: deu certo! Você recebeu ${money(g)}.` }); }
+        else send(p.ws, { t: 'feed', text: `❌ ${x.n}: deu errado! Você perdeu ${money(x.amt)}.` });
+      }
+    }
+    ps.forEach(pushPriv);
+  }
+  const tot = [...byId.values()].reduce((s, p) => s + p.cash + p.bank, 0) + [...cos.values()].reduce((s, c) => s + c.tre, 0) + coins.reduce((s, c) => s + c.v, 0);
+  const rooms = {};
+  ps.forEach(p => (rooms[p.room] = rooms[p.room] || []).push(p));
+  for (const r in rooms) {
+    const msg = JSON.stringify({ t: 's', r, tot,
+      p: rooms[r].map(p => [p.id, p.name, +p.x.toFixed(2), +p.z.toFixed(2), +p.ry.toFixed(2), p.cash, p.sp || p.talk > 0 ? 1 : 0, p.jail > 0 ? 1 : 0]),
+      g: GR.has(r) ? guards.map(g => [+g.x.toFixed(2), +g.z.toFixed(2)]) : [],
+      c: coins.filter(c => c.room === r).map(c => [c.id, +c.x.toFixed(2), +c.z.toFixed(2)]) });
+    rooms[r].forEach(p => p.ws.readyState === 1 && p.ws.send(msg));
+  }
 }, 50);
 
 server.listen(process.env.PORT || 3000, () => console.log('Rodando!'));
