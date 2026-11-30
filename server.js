@@ -22,6 +22,9 @@ const drop = (x, z, v, from, room) => { if (v > 0) coins.push({ id: ++cid, x: x 
 const incOf = p => Object.entries((cos.get(p.id) || { up: {} }).up).reduce((s, [k, n]) => s + UP[k][1] * n, 0);
 const ucost = (c, k) => Math.ceil(UP[k][0] * Math.pow(1.15, c ? (c.up[k] || 0) : 0));   // +15% a cada compra
 const isCheat = p => p.name === 'Daniel Vorcaro' && !!cos.get(p.id) && cos.get(p.id).name === 'Banco Master LTDA';
+const lm = p => 0.5 + p.rep / 100;   // renda legítima: reputação 0 => x0,5 | 50 => x1 | 100 => x1,5
+const rm = p => 1.5 - p.rep / 100;   // lucro dos investimentos perigosos: 0 => x1,5 | 50 => x1 | 100 => x0,5
+const SKINS = ['#ffdbac', '#f0c8a0', '#e0ac69', '#c68642', '#8d5524', '#5c3a21'], ACCS = ['nenhum', 'bone', 'gorro', 'coroa'];
 const card = () => 1 + Math.floor(Math.random() * 13);
 const val = h => { let s = 0, a = 0; for (const c of h) { s += c > 10 ? 10 : c === 1 ? 11 : c; if (c === 1) a++; } while (s > 21 && a) { s -= 10; a--; } return s; };
 const rep = (p, d) => { p.rep = Math.max(0, Math.min(100, p.rep + d)); };
@@ -39,7 +42,7 @@ function bjEnd(p, how) {
   p.cash += pay;
   if (pay - b.bet >= 200) feed(`🃏 ${p.name} ganhou ${money(pay - b.bet)} no blackjack!`);
 }
-const priv = p => ({ t: 'me2', rep: p.rep, bank: p.bank, inc: incOf(p), up: (cos.get(p.id) || {}).up || {}, room: p.room, cheat: isCheat(p), vip: !!p.vip, lucky: !!p.lucky,
+const priv = p => ({ t: 'me2', rep: p.rep, bank: p.bank, inc: incOf(p), up: (cos.get(p.id) || {}).up || {}, room: p.room, cheat: isCheat(p), vip: !!p.vip, lucky: !!p.lucky, look: p.look, lm: lm(p), rm: rm(p),
   ucosts: Object.fromEntries(Object.keys(UP).map(k => [k, ucost(cos.get(p.id), k)])),
   pend: p.pend.map(x => ({ n: x.n, left: Math.max(0, Math.ceil((x.at - Date.now()) / 1000)) })),
   bj: p.bj && { p: p.bj.p, d: p.bj.done ? p.bj.d : [p.bj.d[0]], done: p.bj.done, msg: p.bj.msg, bet: p.bj.bet } });
@@ -60,6 +63,7 @@ wss.on('connection', ws => {
         p = { token: crypto.randomUUID(), id: crypto.randomBytes(3).toString('hex'),
           name: String(m.name || 'Jogador').trim().slice(0, 16) || 'Jogador',
           x: 0, z: 5, ry: 0, cash: START, bank: 0, rep: 50, room: 'lobby', pend: [], bj: null,
+          look: { shirt: '#' + crypto.randomBytes(3).toString('hex'), skin: '#f0c8a0', acc: 'nenhum' },
           jail: 0, warn: 0, sp: 0, talk: 0, last: 0, ws: null };
         tokens.set(p.token, p); byId.set(p.id, p);
         feed(`${p.name} entrou com ${money(START)}`);
@@ -75,6 +79,12 @@ wss.on('connection', ws => {
       me.x = Math.max(-9, Math.min(9, +m.x || 0)); me.z = Math.max(-7, Math.min(7.5, +m.z || 0)); me.ry = +m.ry || 0; return;
     }
     if (m.t === 'sp') { me.sp = m.v ? 1 : 0; return; }
+    if (m.t === 'look') {
+      if (/^#[0-9a-f]{6}$/i.test(m.shirt)) me.look.shirt = m.shirt;
+      if (SKINS.includes(m.skin)) me.look.skin = m.skin;
+      if (ACCS.includes(m.acc)) me.look.acc = m.acc;
+      return pushPriv(me);
+    }
     if (m.t === 'sig') { const o = byId.get(m.to); if (o) send(o.ws, { t: 'sig', from: me.id, d: m.d }); return; }
     if (m.t === 'chat') {
       const text = String(m.text || '').trim().slice(0, 200);
@@ -207,14 +217,14 @@ setInterval(() => {
     if (c.age > 600) { const o = byId.get(c.from); if (o) o.cash += c.v; return false; }
     return true;
   });
-  if (tk % 200 === 0) for (const p of byId.values()) { const i = incOf(p); if (i) p.cash += i; }   // renda passiva
+  if (tk % 200 === 0) for (const p of byId.values()) { const i = Math.floor(incOf(p) * lm(p)); if (i) p.cash += i; }   // renda passiva
   if (tk % 20 === 0) {
     for (const p of byId.values()) {
       const done = p.pend.filter(x => x.at <= Date.now()); if (!done.length) continue;
       p.pend = p.pend.filter(x => x.at > Date.now());
       for (const x of done) {
         const r = RK[x.k];
-        if (p.lucky || Math.random() * 100 >= r[0]) { const g = Math.floor(x.amt * r[1]); p.cash += g; send(p.ws, { t: 'feed', text: `✅ ${x.n}: deu certo! Você recebeu ${money(g)}.` }); }
+        if (p.lucky || Math.random() * 100 >= r[0]) { const g = Math.floor(x.amt * (1 + (r[1] - 1) * rm(p))); p.cash += g; send(p.ws, { t: 'feed', text: `✅ ${x.n}: deu certo! Você recebeu ${money(g)}.` }); }
         else send(p.ws, { t: 'feed', text: `❌ ${x.n}: deu errado! Você perdeu ${money(x.amt)}.` });
       }
     }
@@ -225,7 +235,8 @@ setInterval(() => {
   ps.forEach(p => (rooms[p.room] = rooms[p.room] || []).push(p));
   for (const r in rooms) {
     const msg = JSON.stringify({ t: 's', r, tot,
-      p: rooms[r].map(p => [p.id, p.name, +p.x.toFixed(2), +p.z.toFixed(2), +p.ry.toFixed(2), p.cash, p.sp || p.talk > 0 ? 1 : 0, p.jail > 0 ? 1 : 0]),
+      p: rooms[r].map(p => [p.id, p.name, +p.x.toFixed(2), +p.z.toFixed(2), +p.ry.toFixed(2), p.cash, p.sp || p.talk > 0 ? 1 : 0, p.jail > 0 ? 1 : 0,
+        p.look.shirt, p.look.skin, p.look.acc, p.cash + p.bank >= 5000 ? 2 : p.cash + p.bank >= 2000 ? 1 : 0]),
       g: GR.has(r) ? guards.map(g => [+g.x.toFixed(2), +g.z.toFixed(2)]) : [],
       c: coins.filter(c => c.room === r).map(c => [c.id, +c.x.toFixed(2), +c.z.toFixed(2)]) });
     rooms[r].forEach(p => p.ws.readyState === 1 && p.ws.send(msg));
