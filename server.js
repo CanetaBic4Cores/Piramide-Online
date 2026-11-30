@@ -12,7 +12,9 @@ const wss = new WebSocketServer({ server });
 const tokens = new Map(), byId = new Map(), cos = new Map();
 let coins = [], cid = 0, tk = 0;
 const guards = [0, 1].map(i => ({ x: i ? -7 : 7, z: i ? -4 : 4, tx: 0, tz: 0 }));
+const clubGuards = [0, 1].map(i => ({ x: i ? -7 : 7, z: i ? 6 : -6, tx: i ? -7 : 7, tz: i ? 6 : -6, club: true }));
 const rnd = (a, b) => a + Math.random() * (b - a);
+const norm = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().replace(/\s+/g, ' ').toLowerCase();
 const send = (ws, m) => ws && ws.readyState === 1 && ws.send(JSON.stringify(m));
 const all = m => wss.clients.forEach(c => send(c, m));
 const feed = t => all({ t: 'feed', text: t });
@@ -47,6 +49,7 @@ const priv = p => ({ t: 'me2', rep: p.rep, bank: p.bank, inc: incOf(p), up: (cos
   pend: p.pend.map(x => ({ n: x.n, left: Math.max(0, Math.ceil((x.at - Date.now()) / 1000)) })),
   bj: p.bj && { p: p.bj.p, d: p.bj.done ? p.bj.d : [p.bj.d[0]], done: p.bj.done, msg: p.bj.msg, bet: p.bj.bet } });
 const pushPriv = p => send(p.ws, priv(p));
+const sendRoster = () => all({ t: 'roster', list: [...byId.values()].map(p => ({ id: p.id, name: p.name })) });
 // ----- bolsa de valores -----
 const stocks = new Map();
 const toBolsa = m => online().forEach(p => p.room === 'bolsa' && send(p.ws, m));
@@ -61,6 +64,7 @@ function stepNpc(s) {
   for (let i = 0; i < 120; i++) { stepNpc(s); s.hist.push(s.price); }
   stocks.set(sym, s);
 });
+const nameTaken = n => norm(n) === 'banco central' || [...stocks.values()].some(s => s.npc && norm(s.name) === norm(n)) || [...cos.values()].some(c => norm(c.name) === norm(n));
 // preço-alvo das empresas de jogadores: reputação, fontes passivas, capital investido; menos falhas de risco e (bem pouco) expulsões
 const target = (c, p) => {
   const units = Object.values(c.up).reduce((a, b) => a + b, 0);
@@ -82,7 +86,7 @@ function delist(sym) {
   stocks.delete(sym); toBolsa(mkFull());
 }
 function pushCo() {
-  all({ t: 'co', list: [...cos].map(([o, c]) => ({ o, on: byId.get(o).name, name: c.name, tre: c.tre, inv: c.inv, pub: !!c.pub })) });
+  all({ t: 'co', list: [...cos].map(([o, c]) => ({ o, on: byId.get(o).name, name: c.name, tre: c.tre, inv: c.inv, pub: !!c.pub, sym: c.sym })) });
 }
 
 wss.on('connection', ws => {
@@ -94,11 +98,13 @@ wss.on('connection', ws => {
       if (me) return;   // ignora um segundo 'join' no mesmo socket
       let p = m.token && tokens.get(m.token);
       if (!p) {
-        if (byId.size >= 100) return fail('Sala cheia.');
+        if (byId.size >= 100) { fail('Sala cheia.'); return ws.close(4001); }
+        const name = String(m.name || 'Jogador').trim().slice(0, 16) || 'Jogador';
+        if ([...byId.values()].some(o => norm(o.name) === norm(name))) { fail('Já existe um jogador com esse nome. Escolha outro.'); return ws.close(4001); }
         p = { token: crypto.randomUUID(), id: crypto.randomBytes(3).toString('hex'),
-          name: String(m.name || 'Jogador').trim().slice(0, 16) || 'Jogador',
+          name,
           x: 0, z: 5, ry: 0, cash: START, bank: 0, rep: 50, room: 'lobby', pend: [], bj: null, pos: {}, expels: 0,
-          look: { shirt: '#' + crypto.randomBytes(3).toString('hex'), skin: '#f0c8a0', acc: 'nenhum' },
+          look: { shirt: '#' + crypto.randomBytes(3).toString('hex'), skin: '#f0c8a0', acc: 'nenhum', tex: '' },
           jail: 0, warn: 0, sp: 0, talk: 0, last: 0, ws: null };
         tokens.set(p.token, p); byId.set(p.id, p);
         feed(`${p.name} entrou com ${money(START)}`);
@@ -106,7 +112,7 @@ wss.on('connection', ws => {
       if (p.ws && p.ws !== ws) p.ws.close(4000, 'replaced');
       p.ws = ws; me = p;
       send(ws, { t: 'me', id: p.id, token: p.token });
-      pushPriv(p); return pushCo();
+      sendRoster(); for (const o of byId.values()) if (o.look.tex) send(ws, { t: 'tex', id: o.id, tex: o.look.tex }); pushPriv(p); return pushCo();
     }
     if (!me) return;
     if (m.t === 'mv') {
@@ -122,12 +128,16 @@ wss.on('connection', ws => {
       if (/^#[0-9a-f]{6}$/i.test(m.shirt)) me.look.shirt = m.shirt;
       if (SKINS.includes(m.skin)) me.look.skin = m.skin;
       if (ACCS.includes(m.acc)) me.look.acc = m.acc;
+      if (typeof m.tex === 'string') {   // só guardamos o LINK; a imagem nunca passa pelo servidor
+        const t = m.tex.trim(); me.look.tex = /^https:\/\/\S{4,280}$/.test(t) ? t : '';
+        all({ t: 'tex', id: me.id, tex: me.look.tex });
+      }
       return pushPriv(me);
     }
     if (m.t === 'sig') { const o = byId.get(m.to); if (o) send(o.ws, { t: 'sig', from: me.id, d: m.d }); return; }
     if (m.t === 'chat') {
       const text = String(m.text || '').trim().slice(0, 200);
-      if (text) { me.talk = 60; all({ t: 'chat', name: me.name, text }); } return;
+      if (text) { me.talk = 60; all({ t: 'chat', id: me.id, name: me.name, text }); } return;
     }
     if (m.t === 'room') {
       if (!ROOMS.has(m.r) || me.jail > 0) return;
@@ -140,6 +150,14 @@ wss.on('connection', ws => {
       let tg = null, bd = HIT;
       for (const p of online()) if (p !== me && p.room === me.room && p.jail <= 0) { const d = Math.hypot(p.x - me.x, p.z - me.z); if (d < bd) { bd = d; tg = p; } }
       if (!tg) return;
+      if (me.room === 'clube') {      // guardas do clube: só se pode brigar dentro do ringue (8x8 no centro)
+        const inRing = q => Math.abs(q.x) <= 4 && Math.abs(q.z) <= 4;
+        if ((!inRing(me) || !inRing(tg)) && clubGuards.some(g => Math.hypot(g.x - me.x, g.z - me.z) < 10)) {
+          me.room = 'lobby'; me.x = 0; me.z = 6; me.lastMv = Date.now();
+          feed(`🛡️ ${me.name} foi jogado para fora do Clube Secreto por agredir fora do ringue!`);
+          return pushPriv(me);
+        }
+      }
       if (GR.has(me.room) && guards.some(g => Math.hypot(g.x - me.x, g.z - me.z) < SEE)) {
         if (++me.warn >= 3) {
           me.warn = 0; me.jail = 200; me.expels = (me.expels || 0) + 1; const f = Math.round(me.cash * .1); me.cash -= f; me.x = 0; me.z = 7.4;
@@ -157,7 +175,10 @@ wss.on('connection', ws => {
     // ----- bolsa -----
     if (m.t === 'ipo') {
       const c = cos.get(me.id); if (!c || c.pub) return fail('Indisponível.');
-      c.pub = true; const sym = 'P' + me.id, pr = +target(c, me).toFixed(2);
+      const sym = String(m.sym || '').trim().toUpperCase();
+      if (!/^[A-Z]{3,5}$/.test(sym)) return fail('A sigla deve ter de 3 a 5 letras (A-Z).');
+      if (stocks.has(sym)) return fail('Essa sigla já está em uso.');
+      c.pub = true; c.sym = sym; const pr = +target(c, me).toFixed(2);
       stocks.set(sym, { sym, name: c.name, owner: me.id, price: pr, hist: [pr] });
       feed(`📣 ${me.name} abriu o capital de "${c.name}" na Bolsa (código ${sym})`);
       toBolsa(mkFull()); pushCo(); return pushPriv(me);
@@ -235,7 +256,7 @@ wss.on('connection', ws => {
       if (me.lucky || Math.random() < 1 / 6) { me.cash *= 6; feed(`🕶️ ${me.name} sobreviveu à roleta e multiplicou o dinheiro por 6!`); }
       else {
         const c = cos.get(me.id);
-        if (c) { for (const [id, s] of Object.entries(c.inv)) { const p = byId.get(id); if (p) p.cash += s; } cos.delete(me.id); if (c.pub) delist('P' + me.id); }
+        if (c) { for (const [id, s] of Object.entries(c.inv)) { const p = byId.get(id); if (p) p.cash += s; } cos.delete(me.id); if (c.pub) delist(c.sym); }
         me.cash = 0; me.pend = []; me.bj = null;
         feed(`💥 ${me.name} perdeu na roleta: empresa extinta e o dinheiro voltou aos investidores!`);
       }
@@ -243,7 +264,7 @@ wss.on('connection', ws => {
     }
     // ----- empresas -----
     if (m.t === 'co') {
-      if (!cos.has(me.id)) { const n = String(m.name || '').trim().slice(0, 24) || 'Empresa'; cos.set(me.id, { name: n, tre: 0, inv: {}, up: {} }); feed(`🏢 ${me.name} abriu a empresa "${n}"`); }
+      if (!cos.has(me.id)) { const n = String(m.name || '').trim().slice(0, 24) || 'Empresa'; if (nameTaken(n)) return fail('Já existe uma empresa (ou instituição) com esse nome.'); cos.set(me.id, { name: n, tre: 0, inv: {}, up: {} }); feed(`🏢 ${me.name} abriu a empresa "${n}"`); }
     } else if (m.t === 'inv') {
       const c = cos.get(m.to);
       if (!c || m.to === me.id || !(a > 0) || a > me.cash) return fail('Investimento inválido.');
@@ -273,9 +294,9 @@ wss.on('connection', ws => {
 
 setInterval(() => {
   tk++;
-  guards.forEach(g => {
+  guards.concat(clubGuards).forEach(g => {
     const dx = g.tx - g.x, dz = g.tz - g.z, d = Math.hypot(dx, dz);
-    if (d < .3) { g.tx = rnd(-9, 9); g.tz = rnd(-7, 7); } else { g.x += dx / d * .15; g.z += dz / d * .15; }
+    if (d < .3) { do { g.tx = rnd(-9, 9); g.tz = rnd(-7, 7); } while (g.club && Math.abs(g.tx) < 5 && Math.abs(g.tz) < 5); } else { g.x += dx / d * .15; g.z += dz / d * .15; }
   });
   const ps = online();
   ps.forEach(p => { if (p.jail > 0) p.jail--; if (p.talk > 0) p.talk--; });
@@ -329,7 +350,7 @@ setInterval(() => {
     const msg = JSON.stringify({ t: 's', r, tot,
       p: rooms[r].map(p => [p.id, p.name, +p.x.toFixed(2), +p.z.toFixed(2), +p.ry.toFixed(2), p.cash, p.sp || p.talk > 0 ? 1 : 0, p.jail > 0 ? 1 : 0,
         p.look.shirt, p.look.skin, p.look.acc, p.cash + p.bank >= 5000 ? 2 : p.cash + p.bank >= 2000 ? 1 : 0]),
-      g: GR.has(r) ? guards.map(g => [+g.x.toFixed(2), +g.z.toFixed(2)]) : [],
+      g: (r === 'clube' ? clubGuards : GR.has(r) ? guards : []).map(g => [+g.x.toFixed(2), +g.z.toFixed(2)]),
       c: coins.filter(c => c.room === r).map(c => [c.id, +c.x.toFixed(2), +c.z.toFixed(2)]) });
     rooms[r].forEach(p => p.ws.readyState === 1 && p.ws.send(msg));
   }
