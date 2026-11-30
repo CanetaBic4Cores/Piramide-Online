@@ -19,20 +19,20 @@ input{font:inherit;padding:8px;border-radius:8px;border:1px solid var(--b);backg
 #log{height:140px;overflow:auto;font-size:13px;margin-bottom:6px}
 </style></head><body><div class="w">
 <h1>🔺 Pirâmide Online</h1>
-<div id="login" class="card"><p>Entre com <b>R$ 1.000</b> fictícios. Funde empresas, invista nas dos outros, ajude... ou aplique golpes.</p>
+<div id="login" class="card"><p>Entre com <b>R$ 1.000</b> fictícios. Funde empresas, invista, jogue no cassino, guarde no Banco Central... ou aplique golpes.</p>
 <div class="f"><input id="name" maxlength="16" placeholder="Seu nome"><button class="p" id="go">Entrar</button></div></div>
 <div id="game" class="hide">
  <div class="card">💰 <b id="cash"></b> • Em circulação: <span id="tot"></span> • Online: <span id="cnt"></span></div>
- <div id="lobby"><div id="hud"></div></div>
- <div class="f"><button id="hit">👊 Bater (Espaço)</button><button id="mic">🎤 Ligar voz</button><button class="on" data-p="chat">Chat</button><button data-p="co">Empresas</button></div>
+ <div class="f" id="rooms"></div><div id="lobby"><div id="hud"></div></div>
+ <div class="f"><button id="hit">👊 Bater (Espaço)</button><button id="mic">🎤 Ligar voz</button><button class="on" data-p="chat">Chat</button><button data-p="co">Empresas</button><button data-p="bank">Banco</button><button data-p="game">Jogos</button></div>
  <div id="p-chat" class="card"><div id="log"></div><input id="msg" maxlength="200" placeholder="Mensagem (Enter)"></div>
- <div id="p-co" class="hide"><div id="cos"></div></div>
+ <div id="p-co" class="hide"><div id="own"></div><div id="cos"></div></div><div id="p-bank" class="card hide"></div><div id="p-game" class="card hide"></div>
 </div></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script>
 const $=id=>document.getElementById(id),R=n=>'R$ '+Math.round(n).toLocaleString('pt-BR');
 const h=(t,a,...k)=>{const e=document.createElement(t);Object.assign(e,a||{});e.append(...k);return e};
-let ws,me,cos=[],keys={},P={},G=[],CM={},jailed=0,pcs={},mtrack=null,flash=0,started=0,sc,cam,rn;
+let priv={rep:50,bank:0,inc:0,up:{},pend:[],bj:null},room='lobby',statics=[],built=0,ws,me,cos=[],keys={},P={},G=[],CM={},jailed=0,pcs={},mtrack=null,flash=0,started=0,sc,cam,rn;
 const send=m=>ws&&ws.readyState==1&&ws.send(JSON.stringify(m));
 const line=(t,who)=>{const d=h('div');if(who)d.append(h('b',{},who+': '));d.append(t);$('log').append(d);$('log').scrollTop=1e6};
 function connect(name){
@@ -40,8 +40,8 @@ function connect(name){
  ws.onopen=()=>send({t:'join',name,token:localStorage.getItem('tk')});
  ws.onmessage=e=>{const m=JSON.parse(e.data);
   if(m.t=='me'){me=m.id;localStorage.setItem('tk',m.token);$('login').classList.add('hide');$('game').classList.remove('hide');init3d()}
-  else if(m.t=='s')snap(m);else if(m.t=='co'){cos=m.list;drawCo()}
-  else if(m.t=='feed')line(m.text);else if(m.t=='chat')line(m.text,m.name);
+  else if(m.t=='s')snap(m);else if(m.t=='co'){cos=m.list;drawCo();drawPriv()}
+  else if(m.t=='me2'){priv=m;drawPriv()}else if(m.t=='slot'){lastSlot=m.r.join(' ')+' — '+m.text;drawPriv()}else if(m.t=='feed')line(m.text);else if(m.t=='chat')line(m.text,m.name);
   else if(m.t=='hit'){if(m.v==me)flash=15}else if(m.t=='err')alert(m.text);else if(m.t=='sig')onSig(m.from,m.d)};
  ws.onclose=()=>setTimeout(()=>connect(name),2000);
 }
@@ -65,10 +65,7 @@ function init3d(){
  sc=new THREE.Scene();sc.background=new THREE.Color(0x1b2430);cam=new THREE.PerspectiveCamera(60,W/H,.1,100);
  rn=new THREE.WebGLRenderer({antialias:true});rn.setSize(W,H);el.prepend(rn.domElement);
  sc.add(new THREE.AmbientLight(0xffffff,.7));const dl=new THREE.DirectionalLight(0xffffff,.6);dl.position.set(5,10,5);sc.add(dl);
- const box=(w,hh,d,c,x,y,z)=>{const m=new THREE.Mesh(new THREE.BoxGeometry(w,hh,d),new THREE.MeshLambertMaterial({color:c}));m.position.set(x,y,z);sc.add(m)};
- const fl=new THREE.Mesh(new THREE.PlaneGeometry(20,16),new THREE.MeshLambertMaterial({color:0x8a6a4a}));fl.rotation.x=-Math.PI/2;sc.add(fl);
- box(20,5,.3,0xd8d2c4,0,2.5,-8);box(.3,5,16,0xd8d2c4,-10,2.5,0);box(.3,5,16,0xd8d2c4,10,2.5,0);box(7,.2,2.6,0x3b2a1e,0,1,0);
- G=[0,1].map(()=>({a:av(0x111111),t:mkTag('🛡️ Segurança','#b00000cc')}));
+ G=[];
  let last=performance.now(),acc=0;
  (function loop(now){requestAnimationFrame(loop);const dt=Math.min(.05,(now-last)/1000);last=now;const o=P[me];
   if(o){if(jailed){o.x=o.tx;o.z=o.tz}else{let dx=0,dz=0;
@@ -86,18 +83,18 @@ function init3d(){
   rn.render(sc,cam)})(last);
 }
 function snap(m){
- if(!sc)return;const seen={};
+ if(!sc)return;if(m.r!==room||!built){room=m.r;built=1;buildRoom(room)}const seen={};
  m.p.forEach(([id,name,x,z,ry,cash,sp,jl])=>{seen[id]=1;let p=P[id];
   if(!p){const c=new THREE.Color().setHSL(parseInt(id.slice(0,4),16)/65535,.6,.5);
    p=P[id]={a:av(c),tag:mkTag(name),x,z,ry,open:0};if(id!=me&&!pcs[id])peer(id)}
   p.tx=x;p.tz=z;p.try=ry;p.sp=sp;p.name=name;p.cash=cash;
   if(id==me){jailed=jl;$('cash').textContent=R(cash)}});
  for(const id in P)if(!seen[id]){sc.remove(P[id].a);P[id].tag.remove();delete P[id];if(pcs[id]){pcs[id].close();delete pcs[id]}}
- m.g.forEach(([x,z],i)=>G[i]&&G[i].a.position.set(x,0,z));
+ while(G.length<m.g.length)G.push({a:av(0x111111),t:mkTag('🛡️ Segurança','#b00000cc')});while(G.length>m.g.length){const g=G.pop();sc.remove(g.a);g.t.remove()}m.g.forEach(([x,z],i)=>G[i].a.position.set(x,0,z));
  const cs={};m.c.forEach(([id,x,z])=>{cs[id]=1;if(!CM[id]){const c=new THREE.Mesh(new THREE.CylinderGeometry(.25,.25,.06,16),new THREE.MeshLambertMaterial({color:0xffd54a}));sc.add(c);CM[id]=c}CM[id].position.set(x,.1,z)});
  for(const id in CM)if(!cs[id]){sc.remove(CM[id]);delete CM[id]}
  $('tot').textContent=R(m.tot);$('cnt').textContent=m.p.length;
- $('hud').textContent=jailed?'🚫 Você foi expulso por agressão!':'WASD: andar • Espaço/👊: bater • Seguranças vigiam num raio curto: ataque nos cantos • Moedas no chão: pegue!';
+ $('hud').textContent=jailed?'🚫 Você foi expulso por agressão!':HUDS[room];
 }
 /* ---------- voz (WebRTC) ---------- */
 function peer(id){
@@ -134,9 +131,55 @@ function drawCo(){
   else row.append(btn('🤝 Pagar dividendos (ajudar)',()=>ask('Quanto pagar (sai do seu dinheiro)?',v=>send({t:'div',amount:v}))),btn('💀 Golpe: sacar o caixa',()=>send({t:'golpe'})));
   box.append(h('div',{className:'card'},h('b',{},c.name),' — de '+c.on+(mine?' (você)':''),h('div',{className:'m'},'Caixa: '+R(c.tre)+' • Seu aporte: '+R(my)),row))});
 }
+/* ---------- salas, negócios, banco e jogos ---------- */
+const UPS=[['loja','Loja de bairro',300,3],['esc','Escritório',1000,12],['fab','Fábrica',3000,40]];
+const RKS=[['bala','Revender bala na feira',10,'x1,15'],['muamba','Muamba paraguaia p/ 25 de Março',45,'x2,2'],['cripto','Cripto duvidosa',70,'x4'],['carga','Carga misteriosa do porto',85,'x8']];
+const cs=c=>c==1?'A':c>10?'JQK'[c-11]:c;
+const val=h=>{let s=0,a=0;h.forEach(c=>{s+=c>10?10:c==1?11:c;if(c==1)a++});while(s>21&&a){s-=10;a--}return s};
+let lastSlot='';
+const HUDS={lobby:'WASD: andar • Espaço/👊: bater • Seguranças vigiam num raio curto: ataque nos cantos • Moedas no chão: pegue!',cassino:'🎰 Cassino: abra a aba Jogos • Seguranças vigiam aqui também',ringue:'🥊 Ringue: SEM seguranças! Brigue à vontade (Espaço)',clube:'🕶️ Clube Secreto: só reputação baixa. Abra a aba Jogos.'};
+function buildRoom(r){
+ statics.forEach(m=>sc.remove(m));statics=[];const T=THREE,M=c=>new T.MeshLambertMaterial({color:c});
+ const box=(w,hh,d,c,x,y,z)=>{const m=new T.Mesh(new T.BoxGeometry(w,hh,d),M(c));m.position.set(x,y,z);sc.add(m);statics.push(m)};
+ const pal={lobby:[0x8a6a4a,0xd8d2c4,0x1b2430],cassino:[0x3a1050,0x6a2a8a,0x120818],ringue:[0x555555,0x333333,0x101010],clube:[0x3a0a0a,0x1a0505,0x080202]}[r];
+ sc.background=new T.Color(pal[2]);
+ const fl=new T.Mesh(new T.PlaneGeometry(20,16),M(pal[0]));fl.rotation.x=-Math.PI/2;sc.add(fl);statics.push(fl);
+ box(20,5,.3,pal[1],0,2.5,-8);box(.3,5,16,pal[1],-10,2.5,0);box(.3,5,16,pal[1],10,2.5,0);
+ if(r=='lobby')box(7,.2,2.6,0x3b2a1e,0,1,0);
+ if(r=='cassino'){box(3,.2,2,0x0a6a2a,-4,1,0);box(3,.2,2,0x0a6a2a,4,1,0);[-8,-6,-4,4,6,8].forEach(x=>box(1,2,.8,0xff3366,x,1,-7.3))}
+ if(r=='ringue'){box(8,.06,8,0x2244aa,0,.03,0);[[-4,-4],[4,-4],[-4,4],[4,4]].forEach(p=>box(.2,1.8,.2,0xdd2222,p[0],.9,p[1]))}
+ if(r=='clube'){box(3,.06,3,0x660000,0,.03,0);box(.4,.4,.4,0xffaa00,0,3,0)}
+}
+function drawPriv(){
+ const cur=priv.room||room;
+ const rb=$('rooms');rb.textContent='';
+ [['lobby','🏢 Lobby'],['cassino','🎰 Cassino'],['ringue','🥊 Ringue'],...(priv.rep<30?[['clube','🕶️ Clube Secreto']]:[])].forEach(([r,n])=>{const b=btn(n,()=>send({t:'room',r}));if(r==cur)b.classList.add('on');rb.append(b)});
+ const own=$('own');own.textContent='';
+ own.append(h('div',{className:'card'},h('b',{},'⭐ Reputação: '+priv.rep+'/100'),h('div',{className:'m'},'Só você vê isso. Golpes derrubam; pagar dividendos sobe.')));
+ if(cos.find(c=>c.o==me)){
+  const c=h('div',{className:'card'},h('b',{},'Minha empresa'),h('div',{className:'m'},'Renda passiva: '+R(priv.inc)+' a cada 10s'));
+  UPS.forEach(([k,n,cost,i])=>{if(priv.up[k])c.append(h('div',{className:'m'},'✅ '+n+' (+'+R(i)+'/10s)'));else c.append(btn(n+' — '+R(cost)+' (+'+R(i)+'/10s)',()=>send({t:'up',k})))});
+  c.append(h('div',{className:'m'},'Investimentos de risco (resolvem em 12s, saem do seu dinheiro):'));
+  RKS.forEach(([k,n,rk,x])=>c.append(btn(n+' • risco '+rk+'% • '+x,()=>ask('Quanto investir?',v=>send({t:'risk',k,amount:v})))));
+  priv.pend.forEach(p=>c.append(h('div',{className:'m'},'⏳ '+p.n+' ('+p.left+'s)')));
+  own.append(c)}
+ $('p-bank').textContent='';
+ $('p-bank').append(h('b',{},'🏦 Banco Central'),h('div',{className:'m'},'Guardado: '+R(priv.bank)+'. Sem risco e sem rendimento: o dinheiro só fica seguro.'),
+  h('div',{className:'f'},btn('Depositar',()=>ask('Depositar quanto?',v=>send({t:'dep',amount:v}))),btn('Sacar',()=>ask('Sacar quanto?',v=>send({t:'wd',amount:v})))));
+ const g=$('p-game');g.textContent='';
+ if(cur=='cassino'){
+  g.append(h('b',{},'🎰 Caça-níquel'),h('div',{className:'f'},btn('Girar',()=>ask('Aposta?',v=>send({t:'slot',amount:v})))),h('div',{className:'m',textContent:lastSlot}),h('hr'),h('b',{},'🃏 Blackjack'));
+  const b=priv.bj;
+  if(b){g.append(h('div',{},'Dealer: '+b.d.map(cs).join(' ')+(b.done?' ('+val(b.d)+')':' ?')),h('div',{},'Você: '+b.p.map(cs).join(' ')+' ('+val(b.p)+') • aposta '+R(b.bet)));if(b.done)g.append(h('div',{className:'m',textContent:b.msg}))}
+  g.append(h('div',{className:'f'},...(b&&!b.done?[btn('Pedir carta',()=>send({t:'bj',a:'hit'})),btn('Parar',()=>send({t:'bj',a:'stand'}))]:[btn('Apostar',()=>ask('Aposta?',v=>send({t:'bj',a:'start',amount:v})))])));
+ }else if(cur=='clube'){
+  g.append(h('b',{},'🕶️ Roleta Russa'),h('div',{className:'m'},'6 casas na roda: 1 multiplica seu dinheiro por 6. As outras 5 extinguem sua empresa e zeram seu dinheiro (investidores recebem de volta o que aplicaram; o Banco Central fica a salvo).'),
+   h('div',{className:'f'},btn('🎲 Girar a roda',()=>{if(confirm('1/6 de chance de multiplicar. 5/6 de perder tudo. Girar?'))send({t:'rr'})})));
+ }else g.append(h('div',{className:'m'},'Entre no 🎰 Cassino ou, se tiver reputação baixa, no 🕶️ Clube Secreto para ver os jogos.'));
+}
 /* ---------- controles ---------- */
 $('go').onclick=()=>connect($('name').value||'Jogador');
-document.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-p]').forEach(x=>x.classList.toggle('on',x==b));$('p-chat').classList.toggle('hide',b.dataset.p!='chat');$('p-co').classList.toggle('hide',b.dataset.p!='co')});
+document.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-p]').forEach(x=>x.classList.toggle('on',x==b));['chat','co','bank','game'].forEach(x=>$('p-'+x).classList.toggle('hide',b.dataset.p!=x))});
 $('hit').onclick=()=>send({t:'hit'});
 onkeydown=e=>{if(document.activeElement.tagName=='INPUT')return;keys[e.key.toLowerCase()]=1;if(e.key==' '){e.preventDefault();send({t:'hit'})}};
 onkeyup=e=>{keys[e.key.toLowerCase()]=0};
