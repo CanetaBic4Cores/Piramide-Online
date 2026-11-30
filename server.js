@@ -2,7 +2,7 @@ const http = require('http'), fs = require('fs'), path = require('path'), crypto
 const { WebSocketServer } = require('ws');
 const START = 1000, HIT = 1.9, SEE = 6.5;
 const GR = new Set(['lobby', 'cassino']);                 // salas com seguranças
-const ROOMS = new Set(['lobby', 'cassino', 'clube']);
+const ROOMS = new Set(['lobby', 'cassino', 'clube', 'bolsa']);
 const UP = { loja: [300, 3], esc: [1000, 12], fab: [3000, 40] };            // custo, renda por 10s
 const RK = { bala: [10, 1.15, 'Revender bala na feira'], muamba: [45, 2.2, 'Muamba paraguaia na 25 de Março'],
   cripto: [70, 4, 'Cripto duvidosa'], carga: [85, 8, 'Carga misteriosa do porto'] };  // risco %, multiplicador
@@ -42,13 +42,47 @@ function bjEnd(p, how) {
   p.cash += pay;
   if (pay - b.bet >= 200) feed(`🃏 ${p.name} ganhou ${money(pay - b.bet)} no blackjack!`);
 }
-const priv = p => ({ t: 'me2', rep: p.rep, bank: p.bank, inc: incOf(p), up: (cos.get(p.id) || {}).up || {}, room: p.room, cheat: isCheat(p), vip: !!p.vip, lucky: !!p.lucky, look: p.look, lm: lm(p), rm: rm(p),
+const priv = p => ({ t: 'me2', rep: p.rep, bank: p.bank, inc: incOf(p), up: (cos.get(p.id) || {}).up || {}, room: p.room, cheat: isCheat(p), vip: !!p.vip, lucky: !!p.lucky, look: p.look, lm: lm(p), rm: rm(p), pos: p.pos,
   ucosts: Object.fromEntries(Object.keys(UP).map(k => [k, ucost(cos.get(p.id), k)])),
   pend: p.pend.map(x => ({ n: x.n, left: Math.max(0, Math.ceil((x.at - Date.now()) / 1000)) })),
   bj: p.bj && { p: p.bj.p, d: p.bj.done ? p.bj.d : [p.bj.d[0]], done: p.bj.done, msg: p.bj.msg, bet: p.bj.bet } });
 const pushPriv = p => send(p.ws, priv(p));
+// ----- bolsa de valores -----
+const stocks = new Map();
+const toBolsa = m => online().forEach(p => p.room === 'bolsa' && send(p.ws, m));
+function stepNpc(s) {
+  const r = (Math.random() + Math.random() + Math.random() - 1.5) * 2 * s.vol;
+  let f = 1 + r + (s.base - s.price) / s.base * 0.01;
+  if (Math.random() < .015) f *= 1 + (Math.random() < .5 ? -1 : 1) * rnd(.05, .1);
+  s.price = +Math.max(1, s.price * f).toFixed(2);
+}
+[['TLBR', 'Telecomunicações Brasileiras S.A.', 32, .02], ['MSTC', 'MST Cruzeiros LTDA', 58, .04], ['DPEP', 'Dr. Pinto Estética Peniana', 21, .03]].forEach(([sym, name, base, vol]) => {
+  const s = { sym, name, npc: true, price: base, base, vol, hist: [] };
+  for (let i = 0; i < 120; i++) { stepNpc(s); s.hist.push(s.price); }
+  stocks.set(sym, s);
+});
+// preço-alvo das empresas de jogadores: reputação, fontes passivas, capital investido; menos falhas de risco e (bem pouco) expulsões
+const target = (c, p) => {
+  const units = Object.values(c.up).reduce((a, b) => a + b, 0);
+  let t = 10 + p.rep * .25 + units * 1.2 + 6 * Math.log10(1 + c.tre / 100);
+  if (p.rep < 30) t -= (30 - p.rep) * .3;
+  return Math.max(1, t - (c.fail || 0) - .15 * (p.expels || 0));
+};
+const mkFull = () => ({ t: 'mk', full: 1, s: [...stocks.values()].map(s => ({ sym: s.sym, name: s.name, npc: !!s.npc,
+  owner: s.owner || null, on: s.owner && byId.get(s.owner) ? byId.get(s.owner).name : '', hist: s.hist })) });
+function delist(sym) {
+  const s = stocks.get(sym); if (!s) return;
+  const P = Math.max(.01, s.price * .1);
+  for (const p of byId.values()) {
+    const pos = p.pos[sym]; if (!pos) continue;
+    p.cash += pos.q > 0 ? Math.floor(pos.q * P) : Math.max(0, Math.floor(-pos.q * (2 * pos.e - P)));
+    delete p.pos[sym];
+    send(p.ws, { t: 'feed', text: `🔻 ${s.name} foi extinta. Suas posições foram liquidadas a ${money(P)} por ação.` });
+  }
+  stocks.delete(sym); toBolsa(mkFull());
+}
 function pushCo() {
-  all({ t: 'co', list: [...cos].map(([o, c]) => ({ o, on: byId.get(o).name, name: c.name, tre: c.tre, inv: c.inv })) });
+  all({ t: 'co', list: [...cos].map(([o, c]) => ({ o, on: byId.get(o).name, name: c.name, tre: c.tre, inv: c.inv, pub: !!c.pub })) });
 }
 
 wss.on('connection', ws => {
@@ -57,18 +91,19 @@ wss.on('connection', ws => {
   ws.on('message', raw => {
     let m; try { m = JSON.parse(raw); } catch { return; }
     if (m.t === 'join') {
+      if (me) return;   // ignora um segundo 'join' no mesmo socket
       let p = m.token && tokens.get(m.token);
       if (!p) {
         if (byId.size >= 100) return fail('Sala cheia.');
         p = { token: crypto.randomUUID(), id: crypto.randomBytes(3).toString('hex'),
           name: String(m.name || 'Jogador').trim().slice(0, 16) || 'Jogador',
-          x: 0, z: 5, ry: 0, cash: START, bank: 0, rep: 50, room: 'lobby', pend: [], bj: null,
+          x: 0, z: 5, ry: 0, cash: START, bank: 0, rep: 50, room: 'lobby', pend: [], bj: null, pos: {}, expels: 0,
           look: { shirt: '#' + crypto.randomBytes(3).toString('hex'), skin: '#f0c8a0', acc: 'nenhum' },
           jail: 0, warn: 0, sp: 0, talk: 0, last: 0, ws: null };
         tokens.set(p.token, p); byId.set(p.id, p);
         feed(`${p.name} entrou com ${money(START)}`);
       }
-      if (p.ws && p.ws !== ws) p.ws.close();
+      if (p.ws && p.ws !== ws) p.ws.close(4000, 'replaced');
       p.ws = ws; me = p;
       send(ws, { t: 'me', id: p.id, token: p.token });
       pushPriv(p); return pushCo();
@@ -76,7 +111,11 @@ wss.on('connection', ws => {
     if (!me) return;
     if (m.t === 'mv') {
       if (me.jail > 0) return;
-      me.x = Math.max(-9, Math.min(9, +m.x || 0)); me.z = Math.max(-7, Math.min(7.5, +m.z || 0)); me.ry = +m.ry || 0; return;
+      const now = Date.now(), dt = Math.min(.5, (now - (me.lastMv || now)) / 1000); me.lastMv = now;
+      let nx = Math.max(-9, Math.min(9, +m.x || 0)), nz = Math.max(-7, Math.min(7.5, +m.z || 0));
+      const dx = nx - me.x, dz = nz - me.z, d = Math.hypot(dx, dz), max = 8 * dt + .4;   // limite de velocidade
+      if (d > max) { nx = me.x + dx / d * max; nz = me.z + dz / d * max; }
+      me.x = nx; me.z = nz; me.ry = +m.ry || 0; return;
     }
     if (m.t === 'sp') { me.sp = m.v ? 1 : 0; return; }
     if (m.t === 'look') {
@@ -93,17 +132,17 @@ wss.on('connection', ws => {
     if (m.t === 'room') {
       if (!ROOMS.has(m.r) || me.jail > 0) return;
       if (m.r === 'clube' && me.rep >= 30 && !me.vip) return fail('Acesso negado. 🕶️');
-      me.room = m.r; me.x = 0; me.z = 6; return pushPriv(me);
+      me.room = m.r; me.x = 0; me.z = 6; me.lastMv = Date.now(); if (m.r === 'bolsa') send(ws, mkFull()); return pushPriv(me);
     }
     if (m.t === 'hit') {
       const now = Date.now();
-      if (me.jail > 0 || now - me.last < 400) return; me.last = now;
+      if (me.jail > 0 || me.room === 'bolsa' || now - me.last < 400) return; me.last = now;
       let tg = null, bd = HIT;
       for (const p of online()) if (p !== me && p.room === me.room && p.jail <= 0) { const d = Math.hypot(p.x - me.x, p.z - me.z); if (d < bd) { bd = d; tg = p; } }
       if (!tg) return;
       if (GR.has(me.room) && guards.some(g => Math.hypot(g.x - me.x, g.z - me.z) < SEE)) {
         if (++me.warn >= 3) {
-          me.warn = 0; me.jail = 200; const f = Math.round(me.cash * .1); me.cash -= f; me.x = 0; me.z = 7.4;
+          me.warn = 0; me.jail = 200; me.expels = (me.expels || 0) + 1; const f = Math.round(me.cash * .1); me.cash -= f; me.x = 0; me.z = 7.4;
           drop(0, 7, f, me.id, me.room); feed(`🛡️ ${me.name} foi expulso por agressão. A multa (${money(f)}) caiu na entrada!`);
         } else send(ws, { t: 'feed', text: `🛡️ Agressão bloqueada! Aviso ${me.warn}/3` });
         return;
@@ -115,6 +154,38 @@ wss.on('connection', ws => {
       return feed(`👊 ${me.name} bateu em ${tg.name}! ${money(a)} caíram no chão`);
     }
     const a = Math.floor(Number(m.amount));
+    // ----- bolsa -----
+    if (m.t === 'ipo') {
+      const c = cos.get(me.id); if (!c || c.pub) return fail('Indisponível.');
+      c.pub = true; const sym = 'P' + me.id, pr = +target(c, me).toFixed(2);
+      stocks.set(sym, { sym, name: c.name, owner: me.id, price: pr, hist: [pr] });
+      feed(`📣 ${me.name} abriu o capital de "${c.name}" na Bolsa (código ${sym})`);
+      toBolsa(mkFull()); pushCo(); return pushPriv(me);
+    }
+    if (m.t === 'trade') {
+      if (me.room !== 'bolsa') return fail('Entre na sala Bolsa para negociar.');
+      const s = stocks.get(m.sym), q = Math.floor(Number(m.qty));
+      if (!s || !(q > 0) || q > 100000) return fail('Ordem inválida.');
+      if (s.owner === me.id) return fail('Você não pode negociar ações da própria empresa.');
+      const P = s.price, pos = me.pos[s.sym] || (me.pos[s.sym] = { q: 0, e: 0 });
+      let err = null;
+      if (m.a === 'buy') {
+        if (pos.q < 0) err = 'Feche o short antes (Cobrir).'; else if (me.cash < Math.ceil(P * q)) err = 'Dinheiro insuficiente.';
+        else { me.cash -= Math.ceil(P * q); pos.e = (pos.e * pos.q + P * q) / (pos.q + q); pos.q += q; }
+      } else if (m.a === 'sell') {
+        if (pos.q < q) err = 'Você não tem tantas ações.'; else { me.cash += Math.floor(P * q); pos.q -= q; }
+      } else if (m.a === 'short') {
+        if (pos.q > 0) err = 'Venda suas ações antes de fazer short.'; else if (me.cash < Math.ceil(P * q)) err = 'Colateral insuficiente (precisa do valor da posição em dinheiro).';
+        else { me.cash -= Math.ceil(P * q); pos.e = (pos.e * -pos.q + P * q) / (-pos.q + q); pos.q -= q; }
+      } else if (m.a === 'cover') {
+        if (pos.q > -q) err = 'Você não tem short suficiente.'; else { me.cash += Math.max(0, Math.floor(q * (2 * pos.e - P))); pos.q += q; }
+      } else err = 'Ordem inválida.';
+      if (pos.q === 0) delete me.pos[s.sym];
+      if (err) return fail(err);
+      const dir = m.a === 'buy' || m.a === 'cover' ? 1 : -1;
+      s.price = +Math.max(1, s.price * (1 + dir * Math.min(.05, q * .0005))).toFixed(2);   // impacto da ordem no preço
+      return pushPriv(me);
+    }
     // ----- menu de trapaças (Daniel Vorcaro + Banco Master LTDA) -----
     if (m.t === 'cheat') {
       if (!isCheat(me)) return fail('Sem permissão.');
@@ -164,7 +235,7 @@ wss.on('connection', ws => {
       if (me.lucky || Math.random() < 1 / 6) { me.cash *= 6; feed(`🕶️ ${me.name} sobreviveu à roleta e multiplicou o dinheiro por 6!`); }
       else {
         const c = cos.get(me.id);
-        if (c) { for (const [id, s] of Object.entries(c.inv)) { const p = byId.get(id); if (p) p.cash += s; } cos.delete(me.id); }
+        if (c) { for (const [id, s] of Object.entries(c.inv)) { const p = byId.get(id); if (p) p.cash += s; } cos.delete(me.id); if (c.pub) delist('P' + me.id); }
         me.cash = 0; me.pend = []; me.bj = null;
         feed(`💥 ${me.name} perdeu na roleta: empresa extinta e o dinheiro voltou aos investidores!`);
       }
@@ -225,12 +296,33 @@ setInterval(() => {
       for (const x of done) {
         const r = RK[x.k];
         if (p.lucky || Math.random() * 100 >= r[0]) { const g = Math.floor(x.amt * (1 + (r[1] - 1) * rm(p))); p.cash += g; send(p.ws, { t: 'feed', text: `✅ ${x.n}: deu certo! Você recebeu ${money(g)}.` }); }
-        else send(p.ws, { t: 'feed', text: `❌ ${x.n}: deu errado! Você perdeu ${money(x.amt)}.` });
+        else { const cc = cos.get(p.id); if (cc) cc.fail = (cc.fail || 0) + 2 + Math.min(6, x.amt / 300); send(p.ws, { t: 'feed', text: `❌ ${x.n}: deu errado! Você perdeu ${money(x.amt)}.` }); }
       }
     }
     ps.forEach(pushPriv);
   }
-  const tot = [...byId.values()].reduce((s, p) => s + p.cash + p.bank, 0) + [...cos.values()].reduce((s, c) => s + c.tre, 0) + coins.reduce((s, c) => s + c.v, 0);
+  if (tk % 40 === 0) {
+    for (const c of cos.values()) if (c.fail) c.fail *= .97;
+    const upd = {};
+    for (const st of stocks.values()) {
+      if (st.npc) stepNpc(st);
+      else {
+        const o = byId.get(st.owner), c = cos.get(st.owner); if (!o || !c) continue;
+        st.price = +Math.max(1, st.price + (target(c, o) - st.price) * .08 + st.price * (Math.random() - .5) * .02).toFixed(2);
+      }
+      st.hist.push(st.price); if (st.hist.length > 240) st.hist.shift(); upd[st.sym] = st.price;
+    }
+    for (const p of byId.values()) for (const [sym, pos] of Object.entries(p.pos)) {      // margin call nos shorts
+      const st = stocks.get(sym);
+      if (pos.q < 0 && st && st.price >= pos.e * 1.8) {
+        p.cash += Math.max(0, Math.floor(-pos.q * (2 * pos.e - st.price))); delete p.pos[sym];
+        send(p.ws, { t: 'feed', text: `⚠️ Margin call: seu short em ${st.name} foi liquidado.` });
+      }
+    }
+    toBolsa({ t: 'mk', p: upd });
+  }
+  const tot = [...byId.values()].reduce((s, p) => s + p.cash + p.bank, 0) + [...cos.values()].reduce((s, c) => s + c.tre, 0) + coins.reduce((s, c) => s + c.v, 0)
+    + Math.round([...byId.values()].reduce((s, p) => s + Object.entries(p.pos).reduce((a, [k, v]) => { const st = stocks.get(k); return a + (st ? (v.q > 0 ? st.price * v.q : v.e * -v.q) : 0); }, 0), 0));
   const rooms = {};
   ps.forEach(p => (rooms[p.room] = rooms[p.room] || []).push(p));
   for (const r in rooms) {
