@@ -24,9 +24,9 @@ input{font:inherit;padding:8px;border-radius:8px;border:1px solid var(--b);backg
 <div id="game" class="hide">
  <div class="card">💰 <b id="cash"></b> • Em circulação: <span id="tot"></span> • Online: <span id="cnt"></span></div>
  <div class="f" id="rooms"></div><div id="lobby"><div id="hud"></div></div>
- <div class="f"><button id="hit">👊 Bater (Espaço)</button><button id="mic">🎤 Ligar voz</button><button class="on" data-p="chat">Chat</button><button data-p="co">Empresas</button><button data-p="game">Jogos</button><button data-p="cheat" id="chbtn" class="hide">🕹️ Trapaças</button></div>
+ <div class="f"><button id="hit">👊 Bater (Espaço)</button><button id="mic">🎤 Ligar voz</button><button class="on" data-p="chat">Chat</button><button data-p="co">Empresas</button><button data-p="game">Jogos</button><button data-p="look">🎨 Visual</button><button data-p="cheat" id="chbtn" class="hide">🕹️ Trapaças</button></div>
  <div id="p-chat" class="card"><div id="log"></div><input id="msg" maxlength="200" placeholder="Mensagem (Enter)"></div>
- <div id="p-co" class="hide"><div id="own"></div><div id="cos"></div></div><div id="p-game" class="card hide"></div><div id="p-cheat" class="card hide"></div>
+ <div id="p-co" class="hide"><div id="own"></div><div id="cos"></div></div><div id="p-game" class="card hide"></div><div id="p-cheat" class="card hide"></div><div id="p-look" class="card hide"></div>
 </div></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script>
@@ -55,7 +55,7 @@ function av(c){
  const piv=new THREE.Group();piv.position.z=-.3;
  const top=new THREE.Mesh(new THREE.SphereGeometry(.3,16,10,0,S*2,0,S/2),mt(0xf0c8a0));top.position.z=.3;piv.add(top);
  [-.11,.11].forEach(x=>{const e=new THREE.Mesh(new THREE.SphereGeometry(.04,8,8),new THREE.MeshBasicMaterial({color:0}));e.position.set(x,.13,.3+.22);piv.add(e)});
- head.add(low,mouth,piv);g.add(body,head);g.piv=piv;sc.add(g);return g;
+ head.add(low,mouth,piv);g.add(body,head);g.piv=piv;g.body=body;g.sk=[low,top];sc.add(g);return g;
 }
 function mkTag(t,bg){const d=h('div',{className:'tag',textContent:t});if(bg)d.style.background=bg;$('lobby').append(d);return d}
 const V=()=>new THREE.Vector3();
@@ -84,10 +84,11 @@ function init3d(){
 }
 function snap(m){
  if(!sc)return;if(m.r!==room||!built){room=m.r;built=1;buildRoom(room)}const seen={};
- m.p.forEach(([id,name,x,z,ry,cash,sp,jl])=>{seen[id]=1;let p=P[id];
+ m.p.forEach(([id,name,x,z,ry,cash,sp,jl,shirt,skin,acc,tier])=>{seen[id]=1;let p=P[id];
   if(!p){const c=new THREE.Color().setHSL(parseInt(id.slice(0,4),16)/65535,.6,.5);
    p=P[id]={a:av(c),tag:mkTag(name),x,z,ry,open:0};if(id!=me&&!pcs[id])peer(id)}
   p.tx=x;p.tz=z;p.try=ry;p.sp=sp;p.name=name;p.cash=cash;
+  const sg=shirt+skin+acc+tier;if(p.sg!==sg){p.sg=sg;setLook(p.a,shirt,skin,acc,tier)}
   if(id==me){jailed=jl;$('cash').textContent=R(cash)}});
  for(const id in P)if(!seen[id]){sc.remove(P[id].a);P[id].tag.remove();delete P[id];if(pcs[id]){pcs[id].close();delete pcs[id]}}
  while(G.length<m.g.length)G.push({a:av(0x111111),t:mkTag('🛡️ Segurança','#b00000cc')});while(G.length>m.g.length){const g=G.pop();sc.remove(g.a);g.t.remove()}m.g.forEach(([x,z],i)=>G[i].a.position.set(x,0,z));
@@ -133,7 +134,7 @@ function drawCo(){
 }
 /* ---------- salas, negócios, banco e jogos ---------- */
 const UPS=[['loja','Loja de bairro',300,3],['esc','Escritório',1000,12],['fab','Fábrica',3000,40]];
-const RKS=[['bala','Revender bala na feira',10,'x1,15'],['muamba','Muamba paraguaia p/ 25 de Março',45,'x2,2'],['cripto','Cripto duvidosa',70,'x4'],['carga','Carga misteriosa do porto',85,'x8']];
+const RKS=[['bala','Revender bala na feira',10,1.15],['muamba','Muamba paraguaia p/ 25 de Março',45,2.2],['cripto','Cripto duvidosa',70,4],['carga','Carga misteriosa do porto',85,8]];
 const cs=c=>c==1?'A':c>10?'JQK'[c-11]:c;
 const val=h=>{let s=0,a=0;h.forEach(c=>{s+=c>10?10:c==1?11:c;if(c==1)a++});while(s>21&&a){s-=10;a--}return s};
 let lastSlot='';
@@ -156,15 +157,15 @@ function drawPriv(){
  const own=$('own');own.textContent='';
  own.append(h('div',{className:'card'},h('b',{},'🏦 Banco Central'),h('div',{className:'m'},'Guardado: '+R(priv.bank)+'. Sem risco e sem rendimento: o dinheiro só fica seguro.'),
   h('div',{className:'f'},btn('Depositar',()=>ask('Depositar quanto?',v=>send({t:'dep',amount:v}))),btn('Sacar',()=>ask('Sacar quanto?',v=>send({t:'wd',amount:v}))))));
- own.append(h('div',{className:'card'},h('b',{},'⭐ Reputação: '+priv.rep+'/100'),h('div',{className:'m'},'Só você vê isso. Golpes derrubam; pagar dividendos sobe.')));
+ own.append(h('div',{className:'card'},h('b',{},'⭐ Reputação: '+priv.rep+'/100'),h('div',{className:'m'},'Só você vê. Reputação alta: renda passiva ×'+(priv.lm||1).toFixed(2)+'. Baixa: lucro dos investimentos de risco ×'+(priv.rm||1).toFixed(2)+'. Golpes derrubam; dividendos sobem.')));
  if(cos.find(c=>c.o==me)){
-  const c=h('div',{className:'card'},h('b',{},'Minha empresa'),h('div',{className:'m'},'Renda passiva: '+R(priv.inc)+' a cada 10s • cada compra encarece 15%'));
+  const c=h('div',{className:'card'},h('b',{},'Minha empresa'),h('div',{className:'m'},'Renda passiva: '+R(Math.floor(priv.inc*(priv.lm||1)))+' a cada 10s (bônus de reputação ×'+(priv.lm||1).toFixed(2)+') • cada compra encarece 15%'));
   UPS.forEach(([k,n,cost,i])=>c.append(btn(n+' ×'+(priv.up[k]||0)+' — '+R((priv.ucosts||{})[k]||cost)+' (+'+R(i)+'/10s cada)',()=>send({t:'up',k}))));
   c.append(h('div',{className:'m'},'Investimentos de risco (resolvem em 12s, saem do seu dinheiro):'));
-  RKS.forEach(([k,n,rk,x])=>c.append(btn(n+' • risco '+rk+'% • '+x,()=>ask('Quanto investir?',v=>send({t:'risk',k,amount:v})))));
+  RKS.forEach(([k,n,rk,x])=>c.append(btn(n+' • risco '+rk+'% • retorno x'+(1+(x-1)*(priv.rm||1)).toFixed(2).replace('.',','),()=>ask('Quanto investir?',v=>send({t:'risk',k,amount:v})))));
   priv.pend.forEach(p=>c.append(h('div',{className:'m'},'⏳ '+p.n+' ('+p.left+'s)')));
   own.append(c)}
- $('chbtn').classList.toggle('hide',!priv.cheat);
+ drawLook();$('chbtn').classList.toggle('hide',!priv.cheat);
  const ch=$('p-cheat');ch.textContent='';
  if(priv.cheat)ch.append(h('b',{},'🕹️ Menu de trapaças'),h('div',{className:'f'},btn('💰 +R$ 100.000',()=>send({t:'cheat',k:'money'})),btn('⭐ Reputação 0',()=>send({t:'cheat',k:'rep0'})),btn('⭐ Reputação 100',()=>send({t:'cheat',k:'rep100'})),btn((priv.lucky?'✅':'⬜')+' Sorte garantida',()=>send({t:'cheat',k:'lucky'})),btn((priv.vip?'✅':'⬜')+' Acesso ao Clube Secreto',()=>send({t:'cheat',k:'vip'}))));
  const g=$('p-game');g.textContent='';
@@ -178,9 +179,32 @@ function drawPriv(){
    h('div',{className:'f'},btn('🎲 Girar a roda',()=>{if(confirm('1/6 de chance de multiplicar. 5/6 de perder tudo. Girar?'))send({t:'rr'})})));
  }else g.append(h('div',{className:'m'},'Entre no 🎰 Cassino ou, se tiver reputação baixa, no 🕶️ Clube Secreto para ver os jogos.'));
 }
+/* ---------- visual do personagem ---------- */
+const SKINS=['#ffdbac','#f0c8a0','#e0ac69','#c68642','#8d5524','#5c3a21'],ACCS=[['nenhum','Nenhum'],['bone','Boné'],['gorro','Gorro'],['coroa','Coroa']];
+function setLook(a,shirt,skin,acc,tier){
+ a.body.material.color.set(shirt);a.sk.forEach(m=>m.material.color.set(skin));
+ if(a.acc)a.piv.remove(a.acc);
+ const T=THREE,g=new T.Group();g.position.z=.3;
+ const add=(geo,c,x,y,z)=>{const m=new T.Mesh(geo,new T.MeshLambertMaterial({color:c,side:T.DoubleSide}));m.position.set(x,y,z);g.add(m)};
+ const hat=tier>=1?'cartola':acc;
+ if(hat=='cartola'){add(new T.CylinderGeometry(.17,.17,.32,16),0x111111,0,.46,0);add(new T.CylinderGeometry(.3,.3,.02,16),0x111111,0,.3,0);add(new T.CylinderGeometry(.175,.175,.05,16),0xaa1111,0,.36,0)}
+ else if(hat=='bone'){add(new T.SphereGeometry(.32,12,8,0,Math.PI*2,0,Math.PI/2),0xdd2222,0,0,0);add(new T.BoxGeometry(.3,.02,.2),0xdd2222,0,.1,.38)}
+ else if(hat=='gorro'){add(new T.ConeGeometry(.28,.4,12),0x2255cc,0,.45,0);add(new T.SphereGeometry(.07,8,8),0xffffff,0,.68,0)}
+ else if(hat=='coroa'){add(new T.CylinderGeometry(.2,.24,.12,10,1,true),0xffd54a,0,.32,0);for(let i=0;i<6;i++)add(new T.ConeGeometry(.04,.1,6),0xffd54a,Math.cos(i*Math.PI/3)*.22,.43,Math.sin(i*Math.PI/3)*.22)}
+ if(tier>=2)add(new T.TorusGeometry(.07,.012,8,16),0xffd54a,.11,.13,.27);
+ a.piv.add(g);a.acc=g;
+}
+function drawLook(){
+ const b=$('p-look');if(!priv.look||b.dataset.b)return;b.dataset.b=1;
+ const L={...priv.look},up=()=>send({t:'look',...L});
+ const ci=h('input',{type:'color',value:L.shirt,onchange:e=>{L.shirt=e.target.value;up()}});
+ const sw=h('div',{className:'f'});SKINS.forEach(c=>{const s=h('button',{onclick:()=>{L.skin=c;up()}});s.style.cssText='width:34px;height:34px;background:'+c;sw.append(s)});
+ const sel=h('select',{onchange:e=>{L.acc=e.target.value;up()}});ACCS.forEach(([v,n])=>{const o=h('option',{value:v,textContent:n});if(v==L.acc)o.selected=true;sel.append(o)});
+ b.append(h('b',{},'🎨 Seu personagem'),h('div',{className:'m'},'Cor da camisa'),ci,h('div',{className:'m'},'Tom de pele'),sw,h('div',{className:'m'},'Acessório de cabeça'),sel,h('div',{className:'m',textContent:'🎩 Cartola automática com R$ 2.000 ou mais (carteira + banco) • 🧐 Monóculo com R$ 5.000 ou mais'}));
+}
 /* ---------- controles ---------- */
 $('go').onclick=()=>connect($('name').value||'Jogador');
-document.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-p]').forEach(x=>x.classList.toggle('on',x==b));['chat','co','game','cheat'].forEach(x=>$('p-'+x).classList.toggle('hide',b.dataset.p!=x))});
+document.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-p]').forEach(x=>x.classList.toggle('on',x==b));['chat','co','game','cheat','look'].forEach(x=>$('p-'+x).classList.toggle('hide',b.dataset.p!=x))});
 $('hit').onclick=()=>send({t:'hit'});
 onkeydown=e=>{if(document.activeElement.tagName=='INPUT')return;keys[e.key.toLowerCase()]=1;if(e.key==' '){e.preventDefault();send({t:'hit'})}};
 onkeyup=e=>{keys[e.key.toLowerCase()]=0};
