@@ -2,7 +2,7 @@ const http = require('http'), fs = require('fs'), path = require('path'), crypto
 const { WebSocketServer } = require('ws');
 const START = 1000, HIT = 1.9, SEE = 6.5;
 const GR = new Set(['lobby', 'cassino']);                 // salas com seguranças
-const ROOMS = new Set(['lobby', 'cassino', 'ringue', 'clube']);
+const ROOMS = new Set(['lobby', 'cassino', 'clube']);
 const UP = { loja: [300, 3], esc: [1000, 12], fab: [3000, 40] };            // custo, renda por 10s
 const RK = { bala: [10, 1.15, 'Revender bala na feira'], muamba: [45, 2.2, 'Muamba paraguaia na 25 de Março'],
   cripto: [70, 4, 'Cripto duvidosa'], carga: [85, 8, 'Carga misteriosa do porto'] };  // risco %, multiplicador
@@ -19,7 +19,9 @@ const feed = t => all({ t: 'feed', text: t });
 const money = n => 'R$ ' + n.toLocaleString('pt-BR');
 const online = () => [...byId.values()].filter(p => p.ws);
 const drop = (x, z, v, from, room) => { if (v > 0) coins.push({ id: ++cid, x: x + rnd(-.5, .5), z: z + rnd(-.5, .5), v, age: 0, from, room }); };
-const incOf = p => Object.keys((cos.get(p.id) || { up: {} }).up).reduce((s, k) => s + UP[k][1], 0);
+const incOf = p => Object.entries((cos.get(p.id) || { up: {} }).up).reduce((s, [k, n]) => s + UP[k][1] * n, 0);
+const ucost = (c, k) => Math.ceil(UP[k][0] * Math.pow(1.15, c ? (c.up[k] || 0) : 0));   // +15% a cada compra
+const isCheat = p => p.name === 'Daniel Vorcaro' && !!cos.get(p.id) && cos.get(p.id).name === 'Banco Master LTDA';
 const card = () => 1 + Math.floor(Math.random() * 13);
 const val = h => { let s = 0, a = 0; for (const c of h) { s += c > 10 ? 10 : c === 1 ? 11 : c; if (c === 1) a++; } while (s > 21 && a) { s -= 10; a--; } return s; };
 const rep = (p, d) => { p.rep = Math.max(0, Math.min(100, p.rep + d)); };
@@ -37,7 +39,8 @@ function bjEnd(p, how) {
   p.cash += pay;
   if (pay - b.bet >= 200) feed(`🃏 ${p.name} ganhou ${money(pay - b.bet)} no blackjack!`);
 }
-const priv = p => ({ t: 'me2', rep: p.rep, bank: p.bank, inc: incOf(p), up: (cos.get(p.id) || {}).up || {}, room: p.room,
+const priv = p => ({ t: 'me2', rep: p.rep, bank: p.bank, inc: incOf(p), up: (cos.get(p.id) || {}).up || {}, room: p.room, cheat: isCheat(p), vip: !!p.vip, lucky: !!p.lucky,
+  ucosts: Object.fromEntries(Object.keys(UP).map(k => [k, ucost(cos.get(p.id), k)])),
   pend: p.pend.map(x => ({ n: x.n, left: Math.max(0, Math.ceil((x.at - Date.now()) / 1000)) })),
   bj: p.bj && { p: p.bj.p, d: p.bj.done ? p.bj.d : [p.bj.d[0]], done: p.bj.done, msg: p.bj.msg, bet: p.bj.bet } });
 const pushPriv = p => send(p.ws, priv(p));
@@ -79,7 +82,7 @@ wss.on('connection', ws => {
     }
     if (m.t === 'room') {
       if (!ROOMS.has(m.r) || me.jail > 0) return;
-      if (m.r === 'clube' && me.rep >= 30) return fail('Acesso negado. 🕶️');
+      if (m.r === 'clube' && me.rep >= 30 && !me.vip) return fail('Acesso negado. 🕶️');
       me.room = m.r; me.x = 0; me.z = 6; return pushPriv(me);
     }
     if (m.t === 'hit') {
@@ -102,14 +105,21 @@ wss.on('connection', ws => {
       return feed(`👊 ${me.name} bateu em ${tg.name}! ${money(a)} caíram no chão`);
     }
     const a = Math.floor(Number(m.amount));
+    // ----- menu de trapaças (Daniel Vorcaro + Banco Master LTDA) -----
+    if (m.t === 'cheat') {
+      if (!isCheat(me)) return fail('Sem permissão.');
+      if (m.k === 'money') me.cash += 100000; else if (m.k === 'rep0') me.rep = 0; else if (m.k === 'rep100') me.rep = 100;
+      else if (m.k === 'lucky') me.lucky = !me.lucky; else if (m.k === 'vip') me.vip = !me.vip; else return;
+      return pushPriv(me);
+    }
     // ----- banco central -----
     if (m.t === 'dep') { if (!(a > 0) || a > me.cash) return fail('Valor inválido.'); me.cash -= a; me.bank += a; return pushPriv(me); }
     if (m.t === 'wd') { if (!(a > 0) || a > me.bank) return fail('Valor inválido.'); me.bank -= a; me.cash += a; return pushPriv(me); }
     // ----- negócios próprios -----
     if (m.t === 'up') {
-      const c = cos.get(me.id), u = UP[m.k]; if (!c || !u || c.up[m.k]) return fail('Indisponível.');
-      if (me.cash < u[0]) return fail('Dinheiro insuficiente.');
-      me.cash -= u[0]; c.up[m.k] = 1; return pushPriv(me);
+      const c = cos.get(me.id), u = UP[m.k]; if (!c || !u) return fail('Indisponível.');
+      const cost = ucost(c, m.k); if (me.cash < cost) return fail('Dinheiro insuficiente.');
+      me.cash -= cost; c.up[m.k] = (c.up[m.k] || 0) + 1; return pushPriv(me);
     }
     if (m.t === 'risk') {
       const r = RK[m.k]; if (!cos.has(me.id) || !r || !(a > 0) || a > me.cash) return fail('Operação inválida (você precisa de empresa e saldo).');
@@ -140,8 +150,8 @@ wss.on('connection', ws => {
       return pushPriv(me);
     }
     if (m.t === 'rr') {
-      if (me.room !== 'clube' || me.rep >= 30) return fail('Acesso negado.');
-      if (Math.random() < 1 / 6) { me.cash *= 6; feed(`🕶️ ${me.name} sobreviveu à roleta e multiplicou o dinheiro por 6!`); }
+      if (me.room !== 'clube' || (me.rep >= 30 && !me.vip)) return fail('Acesso negado.');
+      if (me.lucky || Math.random() < 1 / 6) { me.cash *= 6; feed(`🕶️ ${me.name} sobreviveu à roleta e multiplicou o dinheiro por 6!`); }
       else {
         const c = cos.get(me.id);
         if (c) { for (const [id, s] of Object.entries(c.inv)) { const p = byId.get(id); if (p) p.cash += s; } cos.delete(me.id); }
@@ -204,7 +214,7 @@ setInterval(() => {
       p.pend = p.pend.filter(x => x.at > Date.now());
       for (const x of done) {
         const r = RK[x.k];
-        if (Math.random() * 100 >= r[0]) { const g = Math.floor(x.amt * r[1]); p.cash += g; send(p.ws, { t: 'feed', text: `✅ ${x.n}: deu certo! Você recebeu ${money(g)}.` }); }
+        if (p.lucky || Math.random() * 100 >= r[0]) { const g = Math.floor(x.amt * r[1]); p.cash += g; send(p.ws, { t: 'feed', text: `✅ ${x.n}: deu certo! Você recebeu ${money(g)}.` }); }
         else send(p.ws, { t: 'feed', text: `❌ ${x.n}: deu errado! Você perdeu ${money(x.amt)}.` });
       }
     }
