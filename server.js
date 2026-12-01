@@ -1,8 +1,8 @@
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 const START = 1000, HIT = 1.9, SEE = 6.5;
-const GR = new Set(['lobby', 'cassino']);                 // salas com seguranças
-const ROOMS = new Set(['lobby', 'cassino', 'clube', 'bolsa']);
+const GR = new Set(['lobby', 'cassino', 'banco']);                 // salas com seguranças
+const ROOMS = new Set(['lobby', 'cassino', 'clube', 'banco']);
 const UP = { loja: [300, 3], esc: [1000, 12], fab: [3000, 40] };            // custo, renda por 10s
 const RK = { bala: [10, 1.15, 'Revender bala na feira'], muamba: [45, 2.2, 'Muamba paraguaia na 25 de Março'],
   cripto: [70, 4, 'Cripto duvidosa'], carga: [85, 8, 'Carga misteriosa do porto'] };  // risco %, multiplicador
@@ -52,7 +52,7 @@ const pushPriv = p => send(p.ws, priv(p));
 const sendRoster = () => all({ t: 'roster', list: [...byId.values()].map(p => ({ id: p.id, name: p.name })) });
 // ----- bolsa de valores -----
 const stocks = new Map();
-const toBolsa = m => online().forEach(p => p.room === 'bolsa' && send(p.ws, m));
+const toBolsa = m => online().forEach(p => p.room === 'banco' && send(p.ws, m));
 function stepNpc(s) {
   const r = (Math.random() + Math.random() + Math.random() - 1.5) * 2 * s.vol;
   let f = 1 + r + (s.base - s.price) / s.base * 0.01;
@@ -140,13 +140,14 @@ wss.on('connection', ws => {
       if (text) { me.talk = 60; all({ t: 'chat', id: me.id, name: me.name, text }); } return;
     }
     if (m.t === 'room') {
-      if (!ROOMS.has(m.r) || me.jail > 0) return;
+      if (!ROOMS.has(m.r) || m.r === me.room || me.jail > 0) return;
+      if (!(me.z < -6 && Math.abs(me.x) < 2.2)) return fail('Chegue perto da porta de saída para trocar de sala.');
       if (m.r === 'clube' && me.rep >= 30 && !me.vip) return fail('Acesso negado. 🕶️');
-      me.room = m.r; me.x = 0; me.z = 6; me.lastMv = Date.now(); if (m.r === 'bolsa') send(ws, mkFull()); return pushPriv(me);
+      me.room = m.r; me.x = 0; me.z = 6; me.lastMv = Date.now(); if (m.r === 'banco') send(ws, mkFull()); return pushPriv(me);
     }
     if (m.t === 'hit') {
       const now = Date.now();
-      if (me.jail > 0 || me.room === 'bolsa' || now - me.last < 400) return; me.last = now;
+      if (me.jail > 0 || now - me.last < 400) return; me.last = now;
       let tg = null, bd = HIT;
       for (const p of online()) if (p !== me && p.room === me.room && p.jail <= 0) { const d = Math.hypot(p.x - me.x, p.z - me.z); if (d < bd) { bd = d; tg = p; } }
       if (!tg) return;
@@ -184,7 +185,7 @@ wss.on('connection', ws => {
       toBolsa(mkFull()); pushCo(); return pushPriv(me);
     }
     if (m.t === 'trade') {
-      if (me.room !== 'bolsa') return fail('Entre na sala Bolsa para negociar.');
+      if (me.room !== 'banco') return fail('Vá à Recepção do Banco Central para negociar ações.');
       const s = stocks.get(m.sym), q = Math.floor(Number(m.qty));
       if (!s || !(q > 0) || q > 100000) return fail('Ordem inválida.');
       if (s.owner === me.id) return fail('Você não pode negociar ações da própria empresa.');
@@ -215,8 +216,8 @@ wss.on('connection', ws => {
       return pushPriv(me);
     }
     // ----- banco central -----
-    if (m.t === 'dep') { if (!(a > 0) || a > me.cash) return fail('Valor inválido.'); me.cash -= a; me.bank += a; return pushPriv(me); }
-    if (m.t === 'wd') { if (!(a > 0) || a > me.bank) return fail('Valor inválido.'); me.bank -= a; me.cash += a; return pushPriv(me); }
+    if (m.t === 'dep') { if (me.room !== 'banco') return fail('Vá à Recepção do Banco Central.'); if (!(a > 0) || a > me.cash) return fail('Valor inválido.'); me.cash -= a; me.bank += a; return pushPriv(me); }
+    if (m.t === 'wd') { if (me.room !== 'banco') return fail('Vá à Recepção do Banco Central.'); if (!(a > 0) || a > me.bank) return fail('Valor inválido.'); me.bank -= a; me.cash += a; return pushPriv(me); }
     // ----- negócios próprios -----
     if (m.t === 'up') {
       const c = cos.get(me.id), u = UP[m.k]; if (!c || !u) return fail('Indisponível.');
