@@ -87,11 +87,16 @@ const ucost = (c, k) => Math.ceil(UP[k][0] * Math.pow(1.15, c ? (c.up[k] || 0) :
 const isCheat = p => p.name === 'Daniel Vorcaro' && !!cos.get(p.id) && cos.get(p.id).name === 'Banco Master LTDA';
 const lm = p => 0.5 + p.rep / 100;   // renda legítima: reputação 0 => x0,5 | 50 => x1 | 100 => x1,5
 const rm = p => 1.5 - p.rep / 100;   // lucro dos investimentos perigosos: 0 => x1,5 | 50 => x1 | 100 => x0,5
-const SKINS = ['#ffdbac', '#f0c8a0', '#e0ac69', '#c68642', '#8d5524', '#5c3a21'], ACCS = ['nenhum', 'bone', 'gorro', 'coroa'];
+const SKINS = ['#ffdbac', '#f0c8a0', '#e0ac69', '#c68642', '#8d5524', '#5c3a21'], HATS = ['nenhum', 'bone', 'gorro', 'coroa', 'cartola'], GLS = ['nenhum', 'redondo', 'quadrado', 'escuros', 'monoculo'], OUTFITS = ['camiseta', 'jaqueta', 'blazer'];
 const card = () => 1 + Math.floor(Math.random() * 52);   // 1-52: rank = ((c-1)%13)+1, naipe = floor((c-1)/13)
 const rk = c => ((c - 1) % 13) + 1;
 const val = h => { let s = 0, a = 0; for (const c of h) { const r = rk(c); s += r > 10 ? 10 : r === 1 ? 11 : r; if (r === 1) a++; } while (s > 21 && a) { s -= 10; a--; } return s; };
 const rep = (p, d) => { p.rep = Math.max(0, Math.min(100, p.rep + d)); };
+function checkUnlock(p) {      // cartola (R$ 2.000) e monóculo (R$ 5.000): liberados para sempre ao atingir o patrimônio
+  const w = p.cash + p.bank; if (w > p.peak) p.peak = w;
+  if (p.peak >= 2000 && !p.u1) { p.u1 = 1; if (p.look.hat === 'nenhum') p.look.hat = 'cartola'; send(p.ws, { t: 'feed', text: '🎩 Você desbloqueou a cartola! Troque acessórios em ☰ Menu → Personagem.' }); }
+  if (p.peak >= 5000 && !p.u2) { p.u2 = 1; if (p.look.gl === 'nenhum') p.look.gl = 'monoculo'; send(p.ws, { t: 'feed', text: '🧐 Você desbloqueou o monóculo!' }); }
+}
 function bjEnd(p, how) {
   const b = p.bj; b.done = 1; let pay = 0;
   if (how === 'bust') b.msg = 'Estourou! A casa ganhou.';
@@ -106,7 +111,7 @@ function bjEnd(p, how) {
   p.cash += pay;
   if (pay - b.bet >= 200) feed(`🃏 ${p.name} ganhou ${money(pay - b.bet)} no blackjack!`);
 }
-const priv = p => ({ t: 'me2', rep: p.rep, bank: p.bank, inc: incOf(p), up: (cos.get(p.id) || {}).up || {}, room: p.room, cheat: isCheat(p), vip: !!p.vip, lucky: !!p.lucky, look: p.look, lm: lm(p), rm: rm(p), pos: p.pos,
+const priv = p => ({ t: 'me2', rep: p.rep, bank: p.bank, inc: incOf(p), up: (cos.get(p.id) || {}).up || {}, room: p.room, cheat: isCheat(p), vip: !!p.vip, lucky: !!p.lucky, look: p.look, unl: { hat: p.peak >= 2000, gl: p.peak >= 5000 }, lm: lm(p), rm: rm(p), pos: p.pos,
   ucosts: Object.fromEntries(Object.keys(UP).map(k => [k, ucost(cos.get(p.id), k)])),
   pend: p.pend.map(x => ({ n: x.n, left: Math.max(0, Math.ceil((x.at - Date.now()) / 1000)) })),
   bj: p.bj && { p: p.bj.p, d: p.bj.done ? p.bj.d : [p.bj.d[0]], done: p.bj.done, msg: p.bj.msg, bet: p.bj.bet } });
@@ -114,6 +119,7 @@ const pushPriv = p => send(p.ws, priv(p));
 const sendRoster = () => all({ t: 'roster', list: [...byId.values()].map(p => ({ id: p.id, name: p.name })) });
 // ----- bolsa de valores -----
 const stocks = new Map();
+const roomSend = (room, m) => online().forEach(p => p.room === room && send(p.ws, m));
 const toBolsa = m => online().forEach(p => p.room === 'banco' && send(p.ws, m));
 function stepNpc(s) {
   const r = (Math.random() + Math.random() + Math.random() - 1.5) * 2 * s.vol;
@@ -166,7 +172,8 @@ wss.on('connection', ws => {
         p = { token: crypto.randomUUID(), id: crypto.randomBytes(3).toString('hex'),
           name,
           x: doorInfo(RL.lobby).sx, z: doorInfo(RL.lobby).sz, ry: 0, cash: START, bank: 0, rep: 50, room: 'lobby', pend: [], bj: null, pos: {}, expels: 0,
-          look: { shirt: '#' + crypto.randomBytes(3).toString('hex'), skin: '#f0c8a0', acc: 'nenhum', tex: '' },
+          look: { shirt: '#' + crypto.randomBytes(3).toString('hex'), skin: '#f0c8a0', hat: 'nenhum', gl: 'nenhum', outfit: 'camiseta', jcol: '#2b2b33' },
+          peak: START, u1: 0, u2: 0,
           jail: 0, warn: 0, sp: 0, talk: 0, last: 0, ws: null };
         tokens.set(p.token, p); byId.set(p.id, p);
         feed(`${p.name} entrou com ${money(START)}`);
@@ -174,7 +181,7 @@ wss.on('connection', ws => {
       if (p.ws && p.ws !== ws) p.ws.close(4000, 'replaced');
       p.ws = ws; me = p;
       send(ws, { t: 'rooms', rooms: RL }); send(ws, { t: 'me', id: p.id, token: p.token });
-      sendRoster(); for (const o of byId.values()) if (o.look.tex) send(ws, { t: 'tex', id: o.id, tex: o.look.tex }); pushPriv(p); return pushCo();
+      sendRoster(); pushPriv(p); return pushCo();
     }
     if (!me) return;
     if (m.t === 'mv') {
@@ -187,13 +194,12 @@ wss.on('connection', ws => {
     }
     if (m.t === 'sp') { me.sp = m.v ? 1 : 0; return; }
     if (m.t === 'look') {
-      if (/^#[0-9a-f]{6}$/i.test(m.shirt)) me.look.shirt = m.shirt;
+      if (HEX.test(m.shirt)) me.look.shirt = m.shirt;
+      if (HEX.test(m.jcol)) me.look.jcol = m.jcol;
       if (SKINS.includes(m.skin)) me.look.skin = m.skin;
-      if (ACCS.includes(m.acc)) me.look.acc = m.acc;
-      if (typeof m.tex === 'string') {   // só guardamos o LINK; a imagem nunca passa pelo servidor
-        const t = m.tex.trim(); me.look.tex = /^https:\/\/\S{4,280}$/.test(t) ? t : '';
-        all({ t: 'tex', id: me.id, tex: me.look.tex });
-      }
+      if (OUTFITS.includes(m.outfit)) me.look.outfit = m.outfit;
+      if (HATS.includes(m.hat) && (m.hat !== 'cartola' || me.peak >= 2000)) me.look.hat = m.hat;
+      if (GLS.includes(m.gl) && (m.gl !== 'monoculo' || me.peak >= 5000)) me.look.gl = m.gl;
       return pushPriv(me);
     }
     if (m.t === 'sig') { const o = byId.get(m.to); if (o) send(o.ws, { t: 'sig', from: me.id, d: m.d }); return; }
@@ -210,6 +216,7 @@ wss.on('connection', ws => {
     if (m.t === 'hit') {
       const now = Date.now();
       if (me.jail > 0 || now - me.last < 400) return; me.last = now;
+      roomSend(me.room, { t: 'pn', id: me.id });      // animação de soco para quem está na sala
       let tg = null, bd = HIT;
       for (const p of online()) if (p !== me && p.room === me.room && p.jail <= 0) { const d = Math.hypot(p.x - me.x, p.z - me.z); if (d < bd) { bd = d; tg = p; } }
       if (!tg) return;
@@ -392,7 +399,7 @@ setInterval(() => {
         else { const cc = cos.get(p.id); if (cc) cc.fail = (cc.fail || 0) + 2 + Math.min(6, x.amt / 300); send(p.ws, { t: 'feed', text: `❌ ${x.n}: deu errado! Você perdeu ${money(x.amt)}.` }); }
       }
     }
-    ps.forEach(pushPriv);
+    ps.forEach(p => { checkUnlock(p); pushPriv(p); });
   }
   if (tk % 40 === 0) {
     for (const c of cos.values()) if (c.fail) c.fail *= .97;
@@ -421,7 +428,7 @@ setInterval(() => {
   for (const r in rooms) {
     const msg = JSON.stringify({ t: 's', r, tot,
       p: rooms[r].map(p => [p.id, p.name, +p.x.toFixed(2), +p.z.toFixed(2), +p.ry.toFixed(2), p.cash, p.sp || p.talk > 0 ? 1 : 0, p.jail > 0 ? 1 : 0,
-        p.look.shirt, p.look.skin, p.look.acc, p.cash + p.bank >= 5000 ? 2 : p.cash + p.bank >= 2000 ? 1 : 0]),
+        p.look.shirt, p.look.skin, p.look.hat, p.look.gl, p.look.outfit, p.look.jcol]),
       g: (roomGuards[r] || []).map(g => [+g.x.toFixed(2), +g.z.toFixed(2)]),
       c: coins.filter(c => c.room === r).map(c => [c.id, +c.x.toFixed(2), +c.z.toFixed(2)]) });
     rooms[r].forEach(p => p.ws.readyState === 1 && p.ws.send(msg));
