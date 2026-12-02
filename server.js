@@ -18,7 +18,7 @@ const wss = new WebSocketServer({ server });
 const tokens = new Map(), byId = new Map(), cos = new Map();
 let coins = [], cid = 0, tk = 0;
 // ----- layouts das salas: lidos de rooms.json (editável em /editor) -----
-const DEFAULT_ROOMS = {"lobby": {"w": 20, "d": 16, "floor": "#8a6a4a", "wall": "#d8d2c4", "bg": "#1b2430", "door": {"wall": "N", "pos": 0, "w": 2}, "guards": 2, "see": 6.5, "ring": null, "boxes": [{"x": 0, "z": 0, "w": 7, "d": 2.6, "h": 1.1, "y": 0, "c": "#3b2a1e"}]}, "cassino": {"w": 20, "d": 16, "floor": "#3a1050", "wall": "#6a2a8a", "bg": "#120818", "door": {"wall": "N", "pos": 0, "w": 2}, "guards": 2, "see": 6.5, "ring": null, "boxes": [{"x": -4, "z": 0, "w": 3, "d": 2, "h": 1.1, "y": 0, "c": "#0a6a2a"}, {"x": 4, "z": 0, "w": 3, "d": 2, "h": 1.1, "y": 0, "c": "#0a6a2a"}, {"x": -8, "z": -7.3, "w": 1, "d": 0.8, "h": 2, "y": 0, "c": "#ff3366"}, {"x": -6, "z": -7.3, "w": 1, "d": 0.8, "h": 2, "y": 0, "c": "#ff3366"}, {"x": -4, "z": -7.3, "w": 1, "d": 0.8, "h": 2, "y": 0, "c": "#ff3366"}, {"x": 4, "z": -7.3, "w": 1, "d": 0.8, "h": 2, "y": 0, "c": "#ff3366"}, {"x": 6, "z": -7.3, "w": 1, "d": 0.8, "h": 2, "y": 0, "c": "#ff3366"}, {"x": 8, "z": -7.3, "w": 1, "d": 0.8, "h": 2, "y": 0, "c": "#ff3366"}]}, "clube": {"w": 20, "d": 16, "floor": "#3a0a0a", "wall": "#1a0505", "bg": "#080202", "door": {"wall": "N", "pos": 0, "w": 2}, "guards": 2, "see": 10, "ring": {"x": 0, "z": 0, "w": 8, "d": 8}, "boxes": [{"x": 0, "z": 0, "w": 0.4, "d": 0.4, "h": 0.4, "y": 2.8, "c": "#ffaa00"}]}, "banco": {"w": 20, "d": 16, "floor": "#b8b2a0", "wall": "#e8e2d0", "bg": "#202a36", "door": {"wall": "N", "pos": 0, "w": 2}, "guards": 2, "see": 6.5, "ring": null, "boxes": [{"x": 0, "z": -3, "w": 10, "d": 1.2, "h": 1.1, "y": 0, "c": "#4a3b2a"}, {"x": 0, "z": -3, "w": 10.2, "d": 1.4, "h": 0.1, "y": 1.1, "c": "#c9a227"}, {"x": -6, "z": -6, "w": 1.2, "d": 0.8, "h": 2, "y": 0, "c": "#2a5a8a"}, {"x": 6, "z": -6, "w": 1.2, "d": 0.8, "h": 2, "y": 0, "c": "#3a8a4a"}]}};
+const DEFAULT_ROOMS = {"lobby": {"w": 20, "d": 16, "floor": "#8a6a4a", "wall": "#d8d2c4", "bg": "#1b2430", "door": {"wall": "N", "pos": 0, "w": 2}, "guards": 2, "see": 6.5, "ring": null, "boxes": [{"x": 0, "z": 0, "w": 7, "d": 2.6, "h": 1.1, "y": 0, "rot": 0, "kind": "", "face": "S", "c": "#3b2a1e"}]}, "cassino": {"w": 20, "d": 16, "floor": "#3a1050", "wall": "#6a2a8a", "bg": "#120818", "door": {"wall": "N", "pos": 0, "w": 2}, "guards": 2, "see": 6.5, "ring": null, "boxes": [{"x": -4, "z": 0, "w": 3, "d": 2, "h": 1.1, "y": 0, "rot": 0, "kind": "blackjack", "face": "S", "c": "#0a6a2a"}, {"x": 4, "z": 0, "w": 3, "d": 2, "h": 1.1, "y": 0, "rot": 0, "kind": "blackjack", "face": "S", "c": "#0a6a2a"}, {"x": -8, "z": -7.3, "w": 1, "d": 0.8, "h": 2, "y": 0, "rot": 0, "kind": "slot", "face": "S", "c": "#ff3366"}, {"x": -6, "z": -7.3, "w": 1, "d": 0.8, "h": 2, "y": 0, "rot": 0, "kind": "slot", "face": "S", "c": "#ff3366"}, {"x": -4, "z": -7.3, "w": 1, "d": 0.8, "h": 2, "y": 0, "rot": 0, "kind": "slot", "face": "S", "c": "#ff3366"}, {"x": 4, "z": -7.3, "w": 1, "d": 0.8, "h": 2, "y": 0, "rot": 0, "kind": "slot", "face": "S", "c": "#ff3366"}, {"x": 6, "z": -7.3, "w": 1, "d": 0.8, "h": 2, "y": 0, "rot": 0, "kind": "slot", "face": "S", "c": "#ff3366"}, {"x": 8, "z": -7.3, "w": 1, "d": 0.8, "h": 2, "y": 0, "rot": 0, "kind": "slot", "face": "S", "c": "#ff3366"}]}, "clube": {"w": 20, "d": 16, "floor": "#3a0a0a", "wall": "#1a0505", "bg": "#080202", "door": {"wall": "N", "pos": 0, "w": 2}, "guards": 2, "see": 10, "ring": {"x": 0, "z": 0, "w": 8, "d": 8}, "boxes": [{"x": 0, "z": 0, "w": 0.4, "d": 0.4, "h": 0.4, "y": 2.8, "rot": 0, "kind": "", "face": "S", "c": "#ffaa00"}]}, "banco": {"w": 20, "d": 16, "floor": "#b8b2a0", "wall": "#e8e2d0", "bg": "#202a36", "door": {"wall": "N", "pos": 0, "w": 2}, "guards": 2, "see": 6.5, "ring": null, "boxes": [{"x": 0, "z": -3, "w": 10, "d": 1.2, "h": 1.1, "y": 0, "rot": 0, "kind": "", "face": "S", "c": "#4a3b2a"}, {"x": 0, "z": -3, "w": 10.2, "d": 1.4, "h": 0.1, "y": 1.1, "rot": 0, "kind": "", "face": "S", "c": "#c9a227"}, {"x": -6, "z": -6, "w": 1.2, "d": 0.8, "h": 2, "y": 0, "rot": 0, "kind": "", "face": "S", "c": "#2a5a8a"}, {"x": 6, "z": -6, "w": 1.2, "d": 0.8, "h": 2, "y": 0, "rot": 0, "kind": "", "face": "S", "c": "#3a8a4a"}, {"x": 0, "z": 7.7, "w": 12, "d": 0.3, "h": 4, "y": 0.8, "rot": 0, "kind": "telao", "face": "N", "c": "#111418"}]}};
 const ROOM_KEYS = ['lobby', 'cassino', 'clube', 'banco'], HEX = /^#[0-9a-f]{6}$/i;
 const num = (v, lo, hi, d) => { v = Number(v); return Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d; };
 function sanitizeRooms(src) {
@@ -32,7 +32,8 @@ function sanitizeRooms(src) {
     const len = wl === 'N' || wl === 'S' ? L.w : L.d, lim = Math.max(0, len / 2 - dw / 2 - .3);
     L.door = { wall: wl, w: dw, pos: num(dr.pos, -lim, lim, 0) };
     L.boxes = (Array.isArray(s.boxes) ? s.boxes : d.boxes).slice(0, 80).map(b => ({ x: num(b.x, -40, 40, 0), z: num(b.z, -40, 40, 0),
-      w: num(b.w, .1, 40, 1), d: num(b.d, .1, 40, 1), h: num(b.h, .05, 6, 1), y: num(b.y, 0, 6, 0), c: col(b.c, '#888888') }));
+      w: num(b.w, .1, 40, 1), d: num(b.d, .1, 40, 1), h: num(b.h, .05, 6, 1), y: num(b.y, 0, 6, 0), rot: num(b.rot, -360, 360, 0),
+      kind: ['blackjack', 'slot', 'telao'].includes(b.kind) ? b.kind : '', face: ['N', 'S', 'E', 'W'].includes(b.face) ? b.face : 'S', c: col(b.c, '#888888') }));
     const rg = 'ring' in s ? s.ring : d.ring;
     L.ring = rg ? { x: num(rg.x, -40, 40, 0), z: num(rg.z, -40, 40, 0), w: num(rg.w, 2, 40, 8), d: num(rg.d, 2, 40, 8) } : null;
     out[k] = L;
@@ -48,6 +49,22 @@ const doorInfo = L => {   // ponto da porta na parede + ponto de nascimento (2,6
 };
 const bounds = L => ({ x0: -L.w / 2 + 1, x1: L.w / 2 - 1, z0: -L.d / 2 + 1, z1: L.d / 2 - 1 });
 const setSpawn = p => { const di = doorInfo(RL[p.room]); p.x = di.sx; p.z = di.sz; p.lastMv = Date.now(); };
+// proximidade de jogos: mesa de blackjack (perto de qualquer lado) ou frente do caça-níquel
+const nearBox = (p, kind) => {
+  const L = RL[p.room]; if (!L) return null;
+  for (const b of L.boxes) {
+    if (b.kind !== kind) continue;
+    const t = (b.rot || 0) * Math.PI / 180, dx = p.x - b.x, dz = p.z - b.z;
+    const xl = dx * Math.cos(t) - dz * Math.sin(t), zl = dx * Math.sin(t) + dz * Math.cos(t);
+    if (kind === 'blackjack') { if (Math.hypot(Math.max(Math.abs(xl) - b.w / 2, 0), Math.max(Math.abs(zl) - b.d / 2, 0)) <= 2.6) return b; }
+    else {
+      const n = { N: [0, -1], S: [0, 1], E: [1, 0], W: [-1, 0] }[b.face || 'S'], fwd = xl * n[0] + zl * n[1], lat = Math.abs(xl * n[1] - zl * n[0]);
+      const hn = n[0] ? b.w / 2 : b.d / 2, hl = n[0] ? b.d / 2 : b.w / 2;
+      if (fwd >= hn - .3 && fwd <= hn + 2.6 && lat <= hl + 1) return b;
+    }
+  }
+  return null;
+};
 const roomGuards = {};
 function initGuards() {
   for (const k of ROOM_KEYS) {
@@ -71,8 +88,9 @@ const isCheat = p => p.name === 'Daniel Vorcaro' && !!cos.get(p.id) && cos.get(p
 const lm = p => 0.5 + p.rep / 100;   // renda legítima: reputação 0 => x0,5 | 50 => x1 | 100 => x1,5
 const rm = p => 1.5 - p.rep / 100;   // lucro dos investimentos perigosos: 0 => x1,5 | 50 => x1 | 100 => x0,5
 const SKINS = ['#ffdbac', '#f0c8a0', '#e0ac69', '#c68642', '#8d5524', '#5c3a21'], ACCS = ['nenhum', 'bone', 'gorro', 'coroa'];
-const card = () => 1 + Math.floor(Math.random() * 13);
-const val = h => { let s = 0, a = 0; for (const c of h) { s += c > 10 ? 10 : c === 1 ? 11 : c; if (c === 1) a++; } while (s > 21 && a) { s -= 10; a--; } return s; };
+const card = () => 1 + Math.floor(Math.random() * 52);   // 1-52: rank = ((c-1)%13)+1, naipe = floor((c-1)/13)
+const rk = c => ((c - 1) % 13) + 1;
+const val = h => { let s = 0, a = 0; for (const c of h) { const r = rk(c); s += r > 10 ? 10 : r === 1 ? 11 : r; if (r === 1) a++; } while (s > 21 && a) { s -= 10; a--; } return s; };
 const rep = (p, d) => { p.rep = Math.max(0, Math.min(100, p.rep + d)); };
 function bjEnd(p, how) {
   const b = p.bj; b.done = 1; let pay = 0;
@@ -276,7 +294,8 @@ wss.on('connection', ws => {
     }
     // ----- jogos -----
     if (m.t === 'slot') {
-      if (me.room !== 'cassino' || !(a > 0) || a > me.cash) return fail('Aposta inválida.');
+      if (!nearBox(me, 'slot')) return fail('Chegue perto da frente de um caça-níquel.');
+      if (!(a > 0) || a > me.cash) return fail('Aposta inválida.');
       me.cash -= a; const r = [0, 0, 0].map(() => Math.floor(Math.random() * 5)), S = ['🍒', '🍋', '🔔', '⭐', '7️⃣'];
       let pay = 0, text = 'Perdeu.';
       if (r[0] === r[1] && r[1] === r[2]) { pay = a * 15; text = 'JACKPOT! x15'; }
@@ -286,7 +305,7 @@ wss.on('connection', ws => {
       return pushPriv(me);
     }
     if (m.t === 'bj') {
-      if (me.room !== 'cassino') return;
+      if (!nearBox(me, 'blackjack')) return fail('Chegue perto de uma mesa de blackjack.');
       if (m.a === 'start') {
         if ((me.bj && !me.bj.done) || !(a > 0) || a > me.cash) return fail('Aposta inválida.');
         me.cash -= a; me.bj = { bet: a, p: [card(), card()], d: [card(), card()], done: 0, msg: '' };
