@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Editor de salas</title>
+<style>
+:root{color-scheme:light dark;--bg:#f4f1ea;--c:#fff;--b:#d9d4c7;--ac:#0b7a5a}
+@media (prefers-color-scheme:dark){:root{--bg:#14171a;--c:#1e2327;--b:#32393f;--ac:#3ddc97}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:CanvasText;font:14px/1.4 system-ui,sans-serif}
+#wrap{display:flex;gap:12px;padding:12px;flex-wrap:wrap;align-items:flex-start}
+#cv{flex:1 1 560px;max-width:820px;width:100%;border-radius:10px;border:1px solid var(--b);cursor:crosshair;touch-action:none}
+#panel{flex:1 1 300px;max-width:420px}
+fieldset{border:1px solid var(--b);border-radius:10px;margin:0 0 10px;padding:8px 10px;background:var(--c)}
+legend{font-weight:700;padding:0 4px}
+label{display:inline-flex;align-items:center;gap:4px;margin:3px 8px 3px 0;font-size:13px}
+input[type=number]{width:70px}input,select,button{font:inherit;padding:4px 6px;border-radius:6px;border:1px solid var(--b);background:var(--bg);color:inherit}
+input[type=color]{padding:0;width:34px;height:26px}
+button{cursor:pointer;background:var(--c)}button.p{background:var(--ac);color:#fff;border-color:var(--ac)}
+#bl{width:100%}.m{opacity:.7;font-size:12px}
+</style></head><body>
+<div id="wrap">
+ <div style="flex:1 1 560px;max-width:820px">
+  <canvas id="cv" width="760" height="600"></canvas>
+  <div class="m">Visto de cima (norte = topo). <b style="color:#22cc66">Verde</b> = porta (arraste ao longo das paredes) • <b style="color:#e8b800">amarelo</b> = onde o jogador nasce (aponta para onde ele olha) • arraste os quadrados para mover e o canto branco para redimensionar.</div>
+ </div>
+ <div id="panel">
+  <fieldset><legend>Sala</legend>
+   <select id="room"></select>
+   <div><label>Largura <input id="w" type="number" min="8" max="60" step="1"></label><label>Profundidade <input id="d" type="number" min="8" max="60" step="1"></label></div>
+   <div><label>Piso <input id="floor" type="color"></label><label>Parede <input id="wall" type="color"></label><label>Fundo <input id="bg" type="color"></label></div>
+   <div><label>Seguranças <input id="guards" type="number" min="0" max="6"></label><label>Alcance <input id="see" type="number" min="2" max="30" step=".5"></label></div>
+  </fieldset>
+  <fieldset><legend>Porta de saída</legend>
+   <label>Parede <select id="dwall"><option value="N">Norte</option><option value="S">Sul</option><option value="E">Leste</option><option value="W">Oeste</option></select></label>
+   <label>Posição <input id="dpos" type="number" step=".5"></label><label>Largura <input id="dw" type="number" min="1" max="6" step=".5"></label>
+  </fieldset>
+  <fieldset><legend>Ringue</legend>
+   <label><input type="checkbox" id="ringon"> Tem ringue</label>
+   <div><label>x <input id="rx" type="number" step=".5"></label><label>z <input id="rz" type="number" step=".5"></label><label>larg. <input id="rw" type="number" min="2" step=".5"></label><label>prof. <input id="rd" type="number" min="2" step=".5"></label></div>
+   <div class="m">Com ringue, só se pode brigar dentro dele (os seguranças expulsam quem agride fora).</div>
+  </fieldset>
+  <fieldset><legend>Quadrados (mesas e objetos)</legend>
+   <select id="bl" size="6"></select>
+   <div><button id="add">+ Novo</button> <button id="dup">Duplicar</button> <button id="del">Excluir</button></div>
+   <div><label>x <input id="bx" type="number" step=".5"></label><label>z <input id="bz" type="number" step=".5"></label><label>larg. <input id="bw" type="number" min=".1" step=".5"></label><label>prof. <input id="bd" type="number" min=".1" step=".5"></label></div>
+   <div><label>altura <input id="bh" type="number" min=".05" step=".1"></label><label>elevação <input id="by" type="number" min="0" step=".1"></label><label>cor <input id="bc" type="color"></label></div>
+  </fieldset>
+  <fieldset><legend>Arquivo</legend>
+   <label><input type="checkbox" id="snap" checked> Ajustar à grade (0,5)</label>
+   <div><button class="p" id="dl">⬇ Baixar rooms.json</button> <button id="cp">Copiar JSON</button></div>
+   <div><label>Abrir arquivo <input type="file" id="imp" accept=".json"></label> <button id="rs">Recarregar do servidor</button></div>
+   <div class="m">Coloque o rooms.json baixado na raiz do projeto (ao lado do server.js), substituindo o antigo, e reinicie/publique o servidor. Os quadrados não têm colisão: os jogadores atravessam.</div>
+   <div id="msg" class="m"></div>
+  </fieldset>
+ </div>
+</div>
+<script>
+const $=id=>document.getElementById(id),cv=$('cv'),g=cv.getContext('2d');
+const NAMES={lobby:'Lobby',cassino:'Cassino',clube:'Clube Secreto',banco:'Recepção do Banco Central'};
+let R={},cur='lobby',sel=-1,drag=null;
+const L=()=>R[cur],msg=t=>{$('msg').textContent=t};
+const doorInfo=l=>{const d=l.door,hw=l.w/2,hd=l.d/2;const m={N:{x:d.pos,z:-hd,nx:0,nz:1},S:{x:d.pos,z:hd,nx:0,nz:-1},E:{x:hw,z:d.pos,nx:-1,nz:0},W:{x:-hw,z:d.pos,nx:1,nz:0}}[d.wall];return{...m,sx:m.x+m.nx*2.6,sz:m.z+m.nz*2.6}};
+const S=()=>{const l=L();return Math.min((cv.width-60)/l.w,(cv.height-60)/l.d)};
+const X=v=>cv.width/2+v*S(),Z=v=>cv.height/2+v*S(),iX=v=>(v-cv.width/2)/S(),iZ=v=>(v-cv.height/2)/S();
+const sn=v=>$('snap').checked?Math.round(v*2)/2:Math.round(v*100)/100;
+const cl=(v,a,b)=>Math.max(a,Math.min(b,v));
+function fixDoor(l){const d=l.door,len=d.wall=='N'||d.wall=='S'?l.w:l.d,lim=Math.max(0,len/2-d.w/2-.3);d.pos=cl(d.pos,-lim,lim)}
+function load(j){R=j;cur=$('room').value||'lobby';if(!R[cur])cur=Object.keys(R)[0];
+ $('room').textContent='';Object.keys(R).forEach(k=>{const o=document.createElement('option');o.value=k;o.textContent=NAMES[k]||k;$('room').append(o)});$('room').value=cur;sel=-1;sync();draw()}
+function reload(){fetch('/rooms.json',{cache:'no-store'}).then(r=>r.json()).then(j=>{load(j);msg('Carregado do servidor.')}).catch(()=>msg('Não consegui carregar. Abra o editor pelo servidor (ex.: http://localhost:3000/editor) ou use "Abrir arquivo".'))}
+function put(id,v){const e=$(id);if(document.activeElement!==e){if(e.type=='checkbox')e.checked=v;else e.value=v}}
+function sync(){
+ const l=L();if(!l)return;
+ put('w',l.w);put('d',l.d);put('floor',l.floor);put('wall',l.wall);put('bg',l.bg);put('guards',l.guards);put('see',l.see);
+ put('dwall',l.door.wall);put('dpos',l.door.pos);put('dw',l.door.w);
+ put('ringon',!!l.ring);const r=l.ring||{x:0,z:0,w:8,d:8};put('rx',r.x);put('rz',r.z);put('rw',r.w);put('rd',r.d);
+ const bl=$('bl');bl.textContent='';l.boxes.forEach((b,i)=>{const o=document.createElement('option');o.value=i;o.textContent=(i+1)+': '+b.c+'  ('+b.x+', '+b.z+')  '+b.w+'×'+b.d+'×'+b.h;bl.append(o)});if(sel>=0)bl.value=sel;
+ const b=l.boxes[sel]||{x:'',z:'',w:'',d:'',h:'',y:'',c:'#888888'};
+ put('bx',b.x);put('bz',b.z);put('bw',b.w);put('bd',b.d);put('bh',b.h);put('by',b.y);put('bc',b.c);
+}
+function draw(){
+ const l=L();if(!l)return;const s=S();
+ g.fillStyle='#0d1117';g.fillRect(0,0,cv.width,cv.height);
+ g.fillStyle=l.floor;g.fillRect(X(-l.w/2),Z(-l.d/2),l.w*s,l.d*s);
+ g.strokeStyle='#ffffff18';g.lineWidth=1;
+ for(let i=Math.ceil(-l.w/2);i<=l.w/2;i++){g.beginPath();g.moveTo(X(i),Z(-l.d/2));g.lineTo(X(i),Z(l.d/2));g.stroke()}
+ for(let j=Math.ceil(-l.d/2);j<=l.d/2;j++){g.beginPath();g.moveTo(X(-l.w/2),Z(j));g.lineTo(X(l.w/2),Z(j));g.stroke()}
+ g.strokeStyle=l.wall;g.lineWidth=6;g.strokeRect(X(-l.w/2),Z(-l.d/2),l.w*s,l.d*s);
+ if(l.ring){const r=l.ring;g.fillStyle='#2244aa66';g.fillRect(X(r.x-r.w/2),Z(r.z-r.d/2),r.w*s,r.d*s);g.setLineDash([6,4]);g.strokeStyle='#6a8cff';g.lineWidth=2;g.strokeRect(X(r.x-r.w/2),Z(r.z-r.d/2),r.w*s,r.d*s);g.setLineDash([])}
+ l.boxes.forEach((b,i)=>{g.fillStyle=b.c;g.fillRect(X(b.x-b.w/2),Z(b.z-b.d/2),b.w*s,b.d*s);g.strokeStyle=i==sel?'#fff':'#0009';g.lineWidth=i==sel?3:1;g.strokeRect(X(b.x-b.w/2),Z(b.z-b.d/2),b.w*s,b.d*s)});
+ if(sel>=0&&l.boxes[sel]){const b=l.boxes[sel];g.fillStyle='#fff';g.fillRect(X(b.x+b.w/2)-5,Z(b.z+b.d/2)-5,10,10)}
+ const di=doorInfo(l),hw=l.door.w/2,ns=l.door.wall=='N'||l.door.wall=='S';
+ g.strokeStyle='#22cc66';g.lineWidth=9;g.beginPath();
+ if(ns){g.moveTo(X(l.door.pos-hw),Z(di.z));g.lineTo(X(l.door.pos+hw),Z(di.z))}else{g.moveTo(X(di.x),Z(l.door.pos-hw));g.lineTo(X(di.x),Z(l.door.pos+hw))}g.stroke();
+ g.fillStyle='#e8b800';g.beginPath();g.arc(X(di.sx),Z(di.sz),7,0,7);g.fill();
+ g.strokeStyle='#e8b800';g.lineWidth=3;g.beginPath();g.moveTo(X(di.sx),Z(di.sz));g.lineTo(X(di.sx+di.nx*1.3),Z(di.sz+di.nz*1.3));g.stroke();
+}
+const pt=e=>{const r=cv.getBoundingClientRect();return[(e.clientX-r.left)*cv.width/r.width,(e.clientY-r.top)*cv.height/r.height]};
+cv.addEventListener('pointerdown',e=>{
+ const[px,py]=pt(e),wx=iX(px),wz=iZ(py),l=L();cv.setPointerCapture(e.pointerId);
+ if(sel>=0&&l.boxes[sel]){const b=l.boxes[sel];if(Math.abs(px-X(b.x+b.w/2))<10&&Math.abs(py-Z(b.z+b.d/2))<10){drag={k:'rs'};return}}
+ const di=doorInfo(l),ns=l.door.wall=='N'||l.door.wall=='S',cx=ns?l.door.pos:di.x,cz=ns?di.z:l.door.pos;
+ if(Math.hypot(px-X(cx),py-Z(cz))<16){drag={k:'door'};return}
+ for(let i=l.boxes.length-1;i>=0;i--){const b=l.boxes[i];if(Math.abs(wx-b.x)<=b.w/2&&Math.abs(wz-b.z)<=b.d/2){sel=i;drag={k:'mv',ox:wx-b.x,oz:wz-b.z};sync();draw();return}}
+ if(l.ring&&Math.abs(wx-l.ring.x)<=l.ring.w/2&&Math.abs(wz-l.ring.z)<=l.ring.d/2){drag={k:'ring',ox:wx-l.ring.x,oz:wz-l.ring.z};return}
+ sel=-1;sync();draw();
+});
+cv.addEventListener('pointermove',e=>{
+ if(!drag)return;const[px,py]=pt(e),wx=iX(px),wz=iZ(py),l=L();
+ if(drag.k=='mv'){const b=l.boxes[sel];b.x=sn(wx-drag.ox);b.z=sn(wz-drag.oz)}
+ else if(drag.k=='rs'){const b=l.boxes[sel];b.w=Math.max(.5,sn((wx-b.x)*2));b.d=Math.max(.5,sn((wz-b.z)*2))}
+ else if(drag.k=='ring'){l.ring.x=sn(wx-drag.ox);l.ring.z=sn(wz-drag.oz)}
+ else if(drag.k=='door'){const dist={N:Math.abs(wz+l.d/2),S:Math.abs(wz-l.d/2),E:Math.abs(wx-l.w/2),W:Math.abs(wx+l.w/2)};
+  const w=Object.keys(dist).sort((a,b)=>dist[a]-dist[b])[0];l.door.wall=w;l.door.pos=sn(w=='N'||w=='S'?wx:wz);fixDoor(l)}
+ sync();draw();
+});
+const end=()=>{drag=null};cv.addEventListener('pointerup',end);cv.addEventListener('pointercancel',end);
+const bind=(id,fn)=>$(id).addEventListener('input',()=>{const l=L(),e=$(id);fn(l,e.type=='checkbox'?e.checked:e.value);fixDoor(l);sync();draw()});
+bind('w',(l,v)=>{l.w=cl(+v||8,8,60)});bind('d',(l,v)=>{l.d=cl(+v||8,8,60)});
+bind('floor',(l,v)=>{l.floor=v});bind('wall',(l,v)=>{l.wall=v});bind('bg',(l,v)=>{l.bg=v});
+bind('guards',(l,v)=>{l.guards=cl(Math.round(+v||0),0,6)});bind('see',(l,v)=>{l.see=cl(+v||2,2,30)});
+bind('dwall',(l,v)=>{l.door.wall=v});bind('dpos',(l,v)=>{l.door.pos=+v||0});bind('dw',(l,v)=>{l.door.w=cl(+v||1,1,6)});
+bind('ringon',(l,v)=>{l.ring=v?(l.ring||{x:0,z:0,w:8,d:8}):null});
+[['rx','x'],['rz','z'],['rw','w'],['rd','d']].forEach(([id,k])=>bind(id,(l,v)=>{if(l.ring)l.ring[k]=+v||0}));
+[['bx','x'],['bz','z'],['bw','w'],['bd','d'],['bh','h'],['by','y']].forEach(([id,k])=>bind(id,(l,v)=>{const b=l.boxes[sel];if(b)b[k]=+v||0}));
+bind('bc',(l,v)=>{const b=l.boxes[sel];if(b)b.c=v});
+$('room').onchange=()=>{cur=$('room').value;sel=-1;sync();draw()};
+$('bl').onchange=()=>{sel=+$('bl').value;sync();draw()};
+$('add').onclick=()=>{const l=L();if(l.boxes.length>=80)return;l.boxes.push({x:0,z:0,w:2,d:2,h:1,y:0,c:'#8888ff'});sel=l.boxes.length-1;sync();draw()};
+$('dup').onclick=()=>{const l=L(),b=l.boxes[sel];if(!b||l.boxes.length>=80)return;l.boxes.push({...b,x:b.x+1,z:b.z+1});sel=l.boxes.length-1;sync();draw()};
+$('del').onclick=()=>{const l=L();if(sel<0)return;l.boxes.splice(sel,1);sel=-1;sync();draw()};
+$('dl').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(R,null,1)],{type:'application/json'}));a.download='rooms.json';a.click();msg('rooms.json baixado.')};
+$('cp').onclick=()=>navigator.clipboard.writeText(JSON.stringify(R,null,1)).then(()=>msg('JSON copiado.'),()=>msg('Não consegui copiar.'));
+$('imp').onchange=e=>{const f=e.target.files[0];if(!f)return;f.text().then(t=>{try{load(JSON.parse(t));msg('Arquivo aberto.')}catch(x){msg('Arquivo inválido.')}})};
+$('rs').onclick=reload;
+reload();
+</script></body></html>
