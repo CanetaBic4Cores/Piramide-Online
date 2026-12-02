@@ -7,14 +7,58 @@ const UP = { loja: [300, 3], esc: [1000, 12], fab: [3000, 40] };            // c
 const RK = { bala: [10, 1.15, 'Revender bala na feira'], muamba: [45, 2.2, 'Muamba paraguaia na 25 de Março'],
   cripto: [70, 4, 'Cripto duvidosa'], carga: [85, 8, 'Carga misteriosa do porto'] };  // risco %, multiplicador
 const page = fs.readFileSync(path.join(__dirname, 'public', 'index.html'));
-const server = http.createServer((q, r) => { r.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); r.end(page); });
+const editorPage = (() => { try { return fs.readFileSync(path.join(__dirname, 'public', 'editor.html')); } catch { return Buffer.from('editor.html não encontrado'); } })();
+const server = http.createServer((q, r) => {
+  const u = q.url.split('?')[0];
+  if (u === '/rooms.json') { r.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return r.end(JSON.stringify(RL, null, 1)); }
+  r.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+  r.end(u === '/editor' ? editorPage : page);
+});
 const wss = new WebSocketServer({ server });
 const tokens = new Map(), byId = new Map(), cos = new Map();
 let coins = [], cid = 0, tk = 0;
-const guards = [0, 1].map(i => ({ x: i ? -7 : 7, z: i ? -4 : 4, tx: 0, tz: 0 }));
-const clubGuards = [0, 1].map(i => ({ x: i ? -7 : 7, z: i ? 6 : -6, tx: i ? -7 : 7, tz: i ? 6 : -6, club: true }));
+// ----- layouts das salas: lidos de rooms.json (editável em /editor) -----
+const DEFAULT_ROOMS = {"lobby": {"w": 20, "d": 16, "floor": "#8a6a4a", "wall": "#d8d2c4", "bg": "#1b2430", "door": {"wall": "N", "pos": 0, "w": 2}, "guards": 2, "see": 6.5, "ring": null, "boxes": [{"x": 0, "z": 0, "w": 7, "d": 2.6, "h": 1.1, "y": 0, "c": "#3b2a1e"}]}, "cassino": {"w": 20, "d": 16, "floor": "#3a1050", "wall": "#6a2a8a", "bg": "#120818", "door": {"wall": "N", "pos": 0, "w": 2}, "guards": 2, "see": 6.5, "ring": null, "boxes": [{"x": -4, "z": 0, "w": 3, "d": 2, "h": 1.1, "y": 0, "c": "#0a6a2a"}, {"x": 4, "z": 0, "w": 3, "d": 2, "h": 1.1, "y": 0, "c": "#0a6a2a"}, {"x": -8, "z": -7.3, "w": 1, "d": 0.8, "h": 2, "y": 0, "c": "#ff3366"}, {"x": -6, "z": -7.3, "w": 1, "d": 0.8, "h": 2, "y": 0, "c": "#ff3366"}, {"x": -4, "z": -7.3, "w": 1, "d": 0.8, "h": 2, "y": 0, "c": "#ff3366"}, {"x": 4, "z": -7.3, "w": 1, "d": 0.8, "h": 2, "y": 0, "c": "#ff3366"}, {"x": 6, "z": -7.3, "w": 1, "d": 0.8, "h": 2, "y": 0, "c": "#ff3366"}, {"x": 8, "z": -7.3, "w": 1, "d": 0.8, "h": 2, "y": 0, "c": "#ff3366"}]}, "clube": {"w": 20, "d": 16, "floor": "#3a0a0a", "wall": "#1a0505", "bg": "#080202", "door": {"wall": "N", "pos": 0, "w": 2}, "guards": 2, "see": 10, "ring": {"x": 0, "z": 0, "w": 8, "d": 8}, "boxes": [{"x": 0, "z": 0, "w": 0.4, "d": 0.4, "h": 0.4, "y": 2.8, "c": "#ffaa00"}]}, "banco": {"w": 20, "d": 16, "floor": "#b8b2a0", "wall": "#e8e2d0", "bg": "#202a36", "door": {"wall": "N", "pos": 0, "w": 2}, "guards": 2, "see": 6.5, "ring": null, "boxes": [{"x": 0, "z": -3, "w": 10, "d": 1.2, "h": 1.1, "y": 0, "c": "#4a3b2a"}, {"x": 0, "z": -3, "w": 10.2, "d": 1.4, "h": 0.1, "y": 1.1, "c": "#c9a227"}, {"x": -6, "z": -6, "w": 1.2, "d": 0.8, "h": 2, "y": 0, "c": "#2a5a8a"}, {"x": 6, "z": -6, "w": 1.2, "d": 0.8, "h": 2, "y": 0, "c": "#3a8a4a"}]}};
+const ROOM_KEYS = ['lobby', 'cassino', 'clube', 'banco'], HEX = /^#[0-9a-f]{6}$/i;
+const num = (v, lo, hi, d) => { v = Number(v); return Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d; };
+function sanitizeRooms(src) {
+  const out = {};
+  for (const k of ROOM_KEYS) {
+    const d = DEFAULT_ROOMS[k], s = (src && typeof src[k] === 'object' && src[k]) || {};
+    const col = (v, def) => HEX.test(v) ? v : def;
+    const L = { w: num(s.w, 8, 60, d.w), d: num(s.d, 8, 60, d.d), floor: col(s.floor, d.floor), wall: col(s.wall, d.wall), bg: col(s.bg, d.bg),
+      guards: Math.round(num(s.guards, 0, 6, d.guards)), see: num(s.see, 2, 30, d.see) };
+    const dr = s.door || d.door, wl = ['N', 'S', 'E', 'W'].includes(dr.wall) ? dr.wall : d.door.wall, dw = num(dr.w, 1, 6, 2);
+    const len = wl === 'N' || wl === 'S' ? L.w : L.d, lim = Math.max(0, len / 2 - dw / 2 - .3);
+    L.door = { wall: wl, w: dw, pos: num(dr.pos, -lim, lim, 0) };
+    L.boxes = (Array.isArray(s.boxes) ? s.boxes : d.boxes).slice(0, 80).map(b => ({ x: num(b.x, -40, 40, 0), z: num(b.z, -40, 40, 0),
+      w: num(b.w, .1, 40, 1), d: num(b.d, .1, 40, 1), h: num(b.h, .05, 6, 1), y: num(b.y, 0, 6, 0), c: col(b.c, '#888888') }));
+    const rg = 'ring' in s ? s.ring : d.ring;
+    L.ring = rg ? { x: num(rg.x, -40, 40, 0), z: num(rg.z, -40, 40, 0), w: num(rg.w, 2, 40, 8), d: num(rg.d, 2, 40, 8) } : null;
+    out[k] = L;
+  }
+  return out;
+}
+let RL;
+try { RL = sanitizeRooms(JSON.parse(fs.readFileSync(path.join(__dirname, 'rooms.json'), 'utf8'))); } catch { RL = sanitizeRooms({}); }
+const doorInfo = L => {   // ponto da porta na parede + ponto de nascimento (2,6 à frente da porta)
+  const d = L.door, hw = L.w / 2, hd = L.d / 2;
+  const m = { N: { x: d.pos, z: -hd, nx: 0, nz: 1 }, S: { x: d.pos, z: hd, nx: 0, nz: -1 }, E: { x: hw, z: d.pos, nx: -1, nz: 0 }, W: { x: -hw, z: d.pos, nx: 1, nz: 0 } }[d.wall];
+  return { ...m, sx: m.x + m.nx * 2.6, sz: m.z + m.nz * 2.6 };
+};
+const bounds = L => ({ x0: -L.w / 2 + 1, x1: L.w / 2 - 1, z0: -L.d / 2 + 1, z1: L.d / 2 - 1 });
+const setSpawn = p => { const di = doorInfo(RL[p.room]); p.x = di.sx; p.z = di.sz; p.lastMv = Date.now(); };
+const roomGuards = {};
+function initGuards() {
+  for (const k of ROOM_KEYS) {
+    const L = RL[k], b = bounds(L);
+    roomGuards[k] = Array.from({ length: L.guards }, () => { const x = rnd(b.x0, b.x1), z = rnd(b.z0, b.z1); return { x, z, tx: x, tz: z }; });
+  }
+}
+
 const rnd = (a, b) => a + Math.random() * (b - a);
 const norm = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().replace(/\s+/g, ' ').toLowerCase();
+initGuards();
 const send = (ws, m) => ws && ws.readyState === 1 && ws.send(JSON.stringify(m));
 const all = m => wss.clients.forEach(c => send(c, m));
 const feed = t => all({ t: 'feed', text: t });
@@ -103,7 +147,7 @@ wss.on('connection', ws => {
         if ([...byId.values()].some(o => norm(o.name) === norm(name))) { fail('Já existe um jogador com esse nome. Escolha outro.'); return ws.close(4001); }
         p = { token: crypto.randomUUID(), id: crypto.randomBytes(3).toString('hex'),
           name,
-          x: 0, z: 5, ry: 0, cash: START, bank: 0, rep: 50, room: 'lobby', pend: [], bj: null, pos: {}, expels: 0,
+          x: doorInfo(RL.lobby).sx, z: doorInfo(RL.lobby).sz, ry: 0, cash: START, bank: 0, rep: 50, room: 'lobby', pend: [], bj: null, pos: {}, expels: 0,
           look: { shirt: '#' + crypto.randomBytes(3).toString('hex'), skin: '#f0c8a0', acc: 'nenhum', tex: '' },
           jail: 0, warn: 0, sp: 0, talk: 0, last: 0, ws: null };
         tokens.set(p.token, p); byId.set(p.id, p);
@@ -111,14 +155,14 @@ wss.on('connection', ws => {
       }
       if (p.ws && p.ws !== ws) p.ws.close(4000, 'replaced');
       p.ws = ws; me = p;
-      send(ws, { t: 'me', id: p.id, token: p.token });
+      send(ws, { t: 'rooms', rooms: RL }); send(ws, { t: 'me', id: p.id, token: p.token });
       sendRoster(); for (const o of byId.values()) if (o.look.tex) send(ws, { t: 'tex', id: o.id, tex: o.look.tex }); pushPriv(p); return pushCo();
     }
     if (!me) return;
     if (m.t === 'mv') {
       if (me.jail > 0) return;
       const now = Date.now(), dt = Math.min(.5, (now - (me.lastMv || now)) / 1000); me.lastMv = now;
-      let nx = Math.max(-9, Math.min(9, +m.x || 0)), nz = Math.max(-7, Math.min(7.5, +m.z || 0));
+      const bd = bounds(RL[me.room]); let nx = Math.max(bd.x0, Math.min(bd.x1, +m.x || 0)), nz = Math.max(bd.z0, Math.min(bd.z1, +m.z || 0));
       const dx = nx - me.x, dz = nz - me.z, d = Math.hypot(dx, dz), max = 8 * dt + .4;   // limite de velocidade
       if (d > max) { nx = me.x + dx / d * max; nz = me.z + dz / d * max; }
       me.x = nx; me.z = nz; me.ry = +m.ry || 0; return;
@@ -141,9 +185,9 @@ wss.on('connection', ws => {
     }
     if (m.t === 'room') {
       if (!ROOMS.has(m.r) || m.r === me.room || me.jail > 0) return;
-      if (!(me.z < -6 && Math.abs(me.x) < 2.2)) return fail('Chegue perto da porta de saída para trocar de sala.');
+      { const di = doorInfo(RL[me.room]); if (Math.hypot(me.x - di.x, me.z - di.z) > 3.2) return fail('Chegue perto da porta de saída para trocar de sala.'); }
       if (m.r === 'clube' && me.rep >= 30 && !me.vip) return fail('Acesso negado. 🕶️');
-      me.room = m.r; me.x = 0; me.z = 6; me.lastMv = Date.now(); if (m.r === 'banco') send(ws, mkFull()); return pushPriv(me);
+      me.room = m.r; setSpawn(me); me.lastMv = Date.now(); if (m.r === 'banco') send(ws, mkFull()); return pushPriv(me);
     }
     if (m.t === 'hit') {
       const now = Date.now();
@@ -151,24 +195,25 @@ wss.on('connection', ws => {
       let tg = null, bd = HIT;
       for (const p of online()) if (p !== me && p.room === me.room && p.jail <= 0) { const d = Math.hypot(p.x - me.x, p.z - me.z); if (d < bd) { bd = d; tg = p; } }
       if (!tg) return;
-      if (me.room === 'clube') {      // guardas do clube: só se pode brigar dentro do ringue (8x8 no centro)
-        const inRing = q => Math.abs(q.x) <= 4 && Math.abs(q.z) <= 4;
-        if ((!inRing(me) || !inRing(tg)) && clubGuards.some(g => Math.hypot(g.x - me.x, g.z - me.z) < 10)) {
-          me.room = 'lobby'; me.x = 0; me.z = 6; me.lastMv = Date.now();
+      const L = RL[me.room], gs = roomGuards[me.room] || [];
+      if (L.ring) {      // salas com ringue: só se pode brigar dentro dele
+        const inRing = q => Math.abs(q.x - L.ring.x) <= L.ring.w / 2 && Math.abs(q.z - L.ring.z) <= L.ring.d / 2;
+        if ((!inRing(me) || !inRing(tg)) && gs.some(g => Math.hypot(g.x - me.x, g.z - me.z) < L.see)) {
+          me.room = 'lobby'; setSpawn(me);
           feed(`🛡️ ${me.name} foi jogado para fora do Clube Secreto por agredir fora do ringue!`);
           return pushPriv(me);
         }
       }
-      if (GR.has(me.room) && guards.some(g => Math.hypot(g.x - me.x, g.z - me.z) < SEE)) {
+      if (!L.ring && gs.some(g => Math.hypot(g.x - me.x, g.z - me.z) < L.see)) {
         if (++me.warn >= 3) {
-          me.warn = 0; me.jail = 200; me.expels = (me.expels || 0) + 1; const f = Math.round(me.cash * .1); me.cash -= f; me.x = 0; me.z = 7.4;
-          drop(0, 7, f, me.id, me.room); feed(`🛡️ ${me.name} foi expulso por agressão. A multa (${money(f)}) caiu na entrada!`);
+          me.warn = 0; me.jail = 200; me.expels = (me.expels || 0) + 1; const f = Math.round(me.cash * .1); me.cash -= f; setSpawn(me);
+          drop(me.x, me.z, f, me.id, me.room); feed(`🛡️ ${me.name} foi expulso por agressão. A multa (${money(f)}) caiu na entrada!`);
         } else send(ws, { t: 'feed', text: `🛡️ Agressão bloqueada! Aviso ${me.warn}/3` });
         return;
       }
       const a = Math.min(tg.cash, Math.max(1, Math.round(tg.cash * rnd(.05, .1)))); if (a <= 0) return;
       tg.cash -= a; drop(tg.x, tg.z, a, tg.id, tg.room);
-      if (GR.has(me.room)) rep(me, -3);
+      if (gs.length && !L.ring) rep(me, -3);
       all({ t: 'hit', a: me.id, v: tg.id });
       return feed(`👊 ${me.name} bateu em ${tg.name}! ${money(a)} caíram no chão`);
     }
@@ -295,10 +340,17 @@ wss.on('connection', ws => {
 
 setInterval(() => {
   tk++;
-  guards.concat(clubGuards).forEach(g => {
-    const dx = g.tx - g.x, dz = g.tz - g.z, d = Math.hypot(dx, dz);
-    if (d < .3) { do { g.tx = rnd(-9, 9); g.tz = rnd(-7, 7); } while (g.club && Math.abs(g.tx) < 5 && Math.abs(g.tz) < 5); } else { g.x += dx / d * .15; g.z += dz / d * .15; }
-  });
+  for (const k of ROOM_KEYS) {
+    const L = RL[k], b = bounds(L);
+    for (const g of roomGuards[k]) {
+      const dx = g.tx - g.x, dz = g.tz - g.z, d = Math.hypot(dx, dz);
+      if (d < .3) {
+        let tries = 0;
+        do { g.tx = rnd(b.x0, b.x1); g.tz = rnd(b.z0, b.z1); }
+        while (L.ring && ++tries < 20 && Math.abs(g.tx - L.ring.x) < L.ring.w / 2 + 1 && Math.abs(g.tz - L.ring.z) < L.ring.d / 2 + 1);
+      } else { g.x += dx / d * .15; g.z += dz / d * .15; }
+    }
+  }
   const ps = online();
   ps.forEach(p => { if (p.jail > 0) p.jail--; if (p.talk > 0) p.talk--; });
   coins = coins.filter(c => {
@@ -351,7 +403,7 @@ setInterval(() => {
     const msg = JSON.stringify({ t: 's', r, tot,
       p: rooms[r].map(p => [p.id, p.name, +p.x.toFixed(2), +p.z.toFixed(2), +p.ry.toFixed(2), p.cash, p.sp || p.talk > 0 ? 1 : 0, p.jail > 0 ? 1 : 0,
         p.look.shirt, p.look.skin, p.look.acc, p.cash + p.bank >= 5000 ? 2 : p.cash + p.bank >= 2000 ? 1 : 0]),
-      g: (r === 'clube' ? clubGuards : GR.has(r) ? guards : []).map(g => [+g.x.toFixed(2), +g.z.toFixed(2)]),
+      g: (roomGuards[r] || []).map(g => [+g.x.toFixed(2), +g.z.toFixed(2)]),
       c: coins.filter(c => c.room === r).map(c => [c.id, +c.x.toFixed(2), +c.z.toFixed(2)]) });
     rooms[r].forEach(p => p.ws.readyState === 1 && p.ws.send(msg));
   }
