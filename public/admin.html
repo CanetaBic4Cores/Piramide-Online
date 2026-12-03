@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Administração</title>
+<style>
+:root{color-scheme:light dark;--bg:#f4f1ea;--c:#fff;--b:#d9d4c7;--ac:#0b7a5a;--bad:#c62f2f}
+@media (prefers-color-scheme:dark){:root{--bg:#14171a;--c:#1e2327;--b:#32393f;--ac:#3ddc97;--bad:#ff6b6b}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:CanvasText;font:14px/1.4 system-ui,sans-serif}
+.hide{display:none!important}.w{max-width:1100px;margin:0 auto;padding:12px}
+.card{background:var(--c);border:1px solid var(--b);border-radius:12px;padding:12px;margin:10px 0;overflow-x:auto}
+#login{max-width:340px;margin:12vh auto}#login input{display:block;width:100%;margin:8px 0}
+input,button{font:inherit;padding:6px 9px;border-radius:7px;border:1px solid var(--b);background:var(--bg);color:inherit}
+button{cursor:pointer;background:var(--c)}button.p{background:var(--ac);color:#fff;border-color:var(--ac)}button.d{color:var(--bad);border-color:var(--bad)}
+table{border-collapse:collapse;width:100%;min-width:640px}th,td{text-align:left;padding:5px 6px;border-bottom:1px solid var(--b);vertical-align:middle}th{font-size:12px;opacity:.7}
+td input[type=number]{width:110px}.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px;background:#999}.dot.on{background:#2ecc71}
+.tag{font-size:11px;background:var(--bad);color:#fff;border-radius:6px;padding:1px 6px;margin-left:5px}.m{opacity:.7;font-size:12px}#err,#msg{color:var(--bad);min-height:20px}
+header{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+</style></head><body>
+<div id="login" class="card">
+ <h2 style="margin-top:0">🔐 Administração</h2>
+ <input id="u" placeholder="Usuário" autocomplete="username">
+ <input id="p" type="password" placeholder="Senha" autocomplete="current-password">
+ <button class="p" id="go" style="width:100%">Entrar</button>
+ <div id="err"></div>
+</div>
+<div id="app" class="w hide">
+ <header><h2 style="margin:6px 0">🛠️ Painel do administrador</h2><div><button id="rf">Atualizar</button> <button id="out">Sair</button></div></header>
+ <div id="msg"></div>
+ <div class="card"><b>Jogadores</b> <span class="m">(dinheiro = carteira; banco = guardado no Banco Central)</span><table id="tp"></table></div>
+ <div class="card"><b>Empresas de jogadores</b> <span class="m">(ao apagar, os investidores recebem de volta o que aplicaram)</span><table id="tc"></table></div>
+ <div class="card"><b>Ações na bolsa</b> <span class="m">(empresas de jogadores voltam aos poucos para o valor calculado pelo jogo; as NPC podem ter o valor base fixado)</span><table id="ts"></table></div>
+</div>
+<script>
+const $=id=>document.getElementById(id);let tok=sessionStorage.getItem('adm')||'',timer=null;
+const h=(t,a,...k)=>{const e=document.createElement(t);Object.assign(e,a||{});e.append(...k);return e};
+const R=n=>'R$ '+Math.round(n).toLocaleString('pt-BR');
+async function api(path,body){
+ const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:tok,...body})});
+ const j=await r.json().catch(()=>({error:'Resposta inválida do servidor.'}));
+ if(r.status===401&&path!=='/admin/login')logout(true);
+ if(!r.ok)throw new Error(j.error||'Erro');return j;
+}
+const msg=(t,bad)=>{$('msg').textContent=t;$('msg').style.color=bad?'var(--bad)':'inherit'};
+$('go').onclick=async()=>{try{const j=await api('/admin/login',{user:$('u').value,pass:$('p').value});tok=j.token;sessionStorage.setItem('adm',tok);$('p').value='';$('err').textContent='';show()}catch(e){$('err').textContent=e.message}};
+$('p').onkeydown=e=>{if(e.key=='Enter')$('go').click()};$('u').onkeydown=e=>{if(e.key=='Enter')$('p').focus()};
+$('rf').onclick=refresh;$('out').onclick=()=>logout(false);
+function show(){$('login').classList.add('hide');$('app').classList.remove('hide');refresh();clearInterval(timer);timer=setInterval(()=>{const a=document.activeElement;if(!a||a.tagName!='INPUT')refresh()},3000)}
+function logout(expired){clearInterval(timer);if(!expired&&tok)api('/admin/logout',{}).catch(()=>{});tok='';sessionStorage.removeItem('adm');$('app').classList.add('hide');$('login').classList.remove('hide');$('err').textContent=expired?'Sessão expirada. Entre de novo.':''}
+async function refresh(){try{render(await api('/admin/state',{}))}catch(e){msg(e.message,1)}}
+async function act(body,ok){try{const j=await api('/admin/action',body);msg(ok||'Feito.');render(j.state)}catch(e){msg('Erro: '+e.message,1)}}
+const th=(...c)=>h('tr',{},...c.map(x=>h('th',{textContent:x})));
+function render(s){
+ const tp=$('tp');tp.textContent='';tp.append(th('Jogador','Sala','Rep.','Empresa','Dinheiro','Banco','Ações'));
+ s.players.forEach(p=>{
+  const cash=h('input',{type:'number',min:0,value:p.cash}),bank=h('input',{type:'number',min:0,value:p.bank});
+  const name=h('td',{},h('span',{className:'dot'+(p.online?' on':'')}),p.name);if(p.banned)name.append(h('span',{className:'tag',textContent:'banido'}));
+  const ac=h('td',{});
+  ac.append(h('button',{className:'p',textContent:'Aplicar dinheiro',onclick:()=>act({a:'money',id:p.id,cash:cash.value,bank:bank.value},'Saldo de '+p.name+' atualizado.')}),' ',
+   h('button',{className:'d',textContent:'Expulsar',onclick:()=>{if(confirm('Expulsar '+p.name+'? (ele pode voltar)'))act({a:'kick',id:p.id},p.name+' foi expulso.')}}),' ',
+   p.banned?h('button',{textContent:'Desbanir',onclick:()=>act({a:'unban',id:p.id},p.name+' desbanido.')}):h('button',{className:'d',textContent:'Banir',onclick:()=>{if(confirm('Banir '+p.name+'? Ele não poderá entrar até o servidor reiniciar ou você desbanir.'))act({a:'kick',id:p.id,ban:1},p.name+' foi banido.')}}));
+  tp.append(h('tr',{},name,h('td',{textContent:p.room}),h('td',{textContent:p.rep}),h('td',{textContent:p.company||'—'}),h('td',{},cash),h('td',{},bank),ac));
+ });
+ if(!s.players.length)tp.append(h('tr',{},h('td',{colSpan:7,className:'m',textContent:'Nenhum jogador ainda.'})));
+ const tc=$('tc');tc.textContent='';tc.append(th('Empresa','Dono','Caixa','Investidores','Bolsa',''));
+ s.companies.forEach(c=>tc.append(h('tr',{},h('td',{textContent:c.name}),h('td',{textContent:c.ownerName}),h('td',{textContent:R(c.tre)}),h('td',{textContent:c.investors}),h('td',{textContent:c.pub?c.sym:'—'}),
+  h('td',{},h('button',{className:'d',textContent:'Apagar empresa',onclick:()=>{if(confirm('Apagar "'+c.name+'"? Os investidores serão reembolsados.'))act({a:'delco',owner:c.owner},'Empresa "'+c.name+'" apagada.')}})))));
+ if(!s.companies.length)tc.append(h('tr',{},h('td',{colSpan:6,className:'m',textContent:'Nenhuma empresa.'})));
+ const ts=$('ts');ts.textContent='';ts.append(th('Sigla','Empresa','Tipo','Preço atual','Novo preço',''));
+ s.stocks.forEach(x=>{
+  const pr=h('input',{type:'number',min:1,step:'0.01',placeholder:x.price.toFixed(2)}),base=h('input',{type:'checkbox'});
+  ts.append(h('tr',{},h('td',{textContent:x.sym}),h('td',{textContent:x.name}),h('td',{textContent:x.npc?'NPC':'jogador ('+x.owner+')'}),h('td',{textContent:'R$ '+x.price.toFixed(2).replace('.',',')}),h('td',{},pr),
+   h('td',{},x.npc?h('label',{className:'m'},base,' fixar como base '):'',h('button',{className:'p',textContent:'Definir preço',onclick:()=>{if(!pr.value)return msg('Digite o novo preço.',1);act({a:'price',sym:x.sym,price:pr.value,base:base.checked},'Preço de '+x.sym+' alterado.')}}))));
+ });
+}
+if(tok)show();
+</script></body></html>

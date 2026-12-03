@@ -76,9 +76,9 @@ details{margin:6px 0}summary{cursor:pointer;font-weight:600}
   </div>
   <div id="d-biz" class="hide"></div>
   <div id="d-game" class="hide"><div id="g-cas" class="hide"></div><div id="g-clu" class="hide"></div><div id="g-ban" class="hide"></div></div>
-  <div id="d-menu" class="hide"></div>
+  <div id="d-cheat" class="hide"></div><div id="d-menu" class="hide"></div>
  </div>
- <div id="bar"><button data-d="chat" title="Chat">💬</button><button data-d="biz" title="Negócios">🏢</button><button data-d="game" id="gbtn" class="hide">🎮</button><button data-d="menu" title="Menu">☰</button></div>
+ <div id="bar"><button data-d="chat" title="Chat">💬</button><button data-d="biz" title="Negócios">🏢</button><button data-d="game" id="gbtn" class="hide">🎮</button><button data-d="cheat" id="chb" class="hide" title="Trapaças">🕹️</button><button data-d="menu" title="Menu">☰</button></div>
  <button id="act" class="p hide"></button><div id="bjm" class="gm hide"><div class="gp" id="bjp"></div></div><div id="slm" class="gm hide"><div class="gp" id="slp"></div></div><div id="doorm" class="hide"><div class="card" id="doorc" style="min-width:260px"></div></div>
 </div>
 
@@ -141,11 +141,11 @@ function connect(name){
   else if(m.t=='s')snap(m);else if(m.t=='co'){cos=m.list;if(drawer=='biz')drawBiz()}
   else if(m.t=='mk')onMk(m);else if(m.t=='roster'){m.list.forEach(r=>{known[r.id]=r.name});drawFilters()}
   else if(m.t=='rooms'){RL=m.rooms}
-  else if(m.t=='me2'){priv=m;UNL=m.unl||UNL;applyLocks();if(drawer)redraw();bjDraw()}
+  else if(m.t=='me2'){priv=m;UNL=m.unl||UNL;applyLocks();$('chb').classList.toggle('hide',!m.cheat);if(!m.cheat&&drawer=='cheat')openDrawer('cheat');if(drawer)redraw();bjDraw()}
   else if(m.t=='slot')slotResult(m)
   else if(m.t=='feed')line(m.text);else if(m.t=='chat'){line(m.text,m.name,m.id);bubble(m.id,m.text)}
   else if(m.t=='pn'){const p=P[m.id];if(p){p.pt=performance.now();p.ph2=1-(p.ph2||0);if(m.id==me)vmPt=performance.now()}}else if(m.t=='hit'){if(m.v==me)flash=15}else if(m.t=='err')alert(m.text);else if(m.t=='sig')onSig(m.from,m.d)};
- s.onclose=e=>{if(s!==ws)return;if(e.code==4001){ws=null;$('go').disabled=false;return}if(e.code==4000){alert('Este jogador foi aberto em outra aba. Esta aba foi desconectada.');return}setTimeout(()=>connect(name),2000)};
+ s.onclose=e=>{if(s!==ws)return;if(e.code==4002||e.code==4003){alert(e.code==4003?'Você foi banido pelo administrador.':'Você foi expulso pelo administrador.');return}if(e.code==4001){ws=null;$('go').disabled=false;return}if(e.code==4000){alert('Este jogador foi aberto em outra aba. Esta aba foi desconectada.');return}setTimeout(()=>connect(name),2000)};
 }
 
 /* ---------- avatar ---------- */
@@ -183,7 +183,7 @@ function setLook(a,shirt,skin,hat,gl,outfit,jcol){
  if(a.hatG)a.piv.remove(a.hatG);if(a.glG)a.piv.remove(a.glG);
  const hg=new T.Group(),gg=new T.Group();hg.position.z=.3;gg.position.z=.3;
  if(hat=='cartola'){mk(new T.CylinderGeometry(.17,.17,.32,16),0x111111,0,.46,0,hg);mk(new T.CylinderGeometry(.3,.3,.02,16),0x111111,0,.3,0,hg);mk(new T.CylinderGeometry(.175,.175,.05,16),0xaa1111,0,.36,0,hg)}
- else if(hat=='bone'){mk(new T.SphereGeometry(.32,12,8,0,Math.PI*2,0,Math.PI/2),0xdd2222,0,0,0,hg);mk(new T.BoxGeometry(.3,.02,.2),0xdd2222,0,.1,.38,hg)}
+ else if(hat=='bone'){mk(new T.SphereGeometry(.32,14,8,0,Math.PI*2,0,.92),0xdd2222,0,0,0,hg);mk(new T.BoxGeometry(.3,.02,.22),0xdd2222,0,.215,.4,hg)}
  else if(hat=='gorro'){mk(new T.ConeGeometry(.28,.4,12),0x2255cc,0,.45,0,hg);mk(new T.SphereGeometry(.07,8,8),0xffffff,0,.68,0,hg)}
  else if(hat=='coroa'){mk(new T.CylinderGeometry(.2,.24,.12,10,1,true),0xffd54a,0,.32,0,hg);for(let i=0;i<6;i++)mk(new T.ConeGeometry(.04,.1,6),0xffd54a,Math.cos(i*Math.PI/3)*.22,.43,Math.sin(i*Math.PI/3)*.22,hg)}
  const ring=(r,t,x,c,sq)=>{const m=mk(new T.TorusGeometry(r,t,6,sq?4:18),c,x,.13,.275,gg);if(sq)m.rotation.z=Math.PI/4},bridge=c=>mk(new T.BoxGeometry(.07,.012,.012),c,0,.15,.275,gg);
@@ -376,14 +376,14 @@ function openDoor(){
 function openDrawer(k){
  drawer=drawer==k?'':k;
  $('drawer').classList.toggle('hide',!drawer);
- ['chat','biz','game','menu'].forEach(x=>$('d-'+x).classList.toggle('hide',x!=drawer));
+ ['chat','biz','game','cheat','menu'].forEach(x=>$('d-'+x).classList.toggle('hide',x!=drawer));
  document.querySelectorAll('#bar button').forEach(b=>b.classList.toggle('on',b.dataset.d==drawer));
  $('tc').style.display=(TOUCH&&!drawer)?'block':'none';
  if(drawer&&document.exitPointerLock)document.exitPointerLock();
  if(document.activeElement&&document.activeElement.blur)document.activeElement.blur();
  redraw();if(drawer=='chat'&&!TOUCH)setTimeout(()=>$('msg').focus(),50);
 }
-function redraw(){if(drawer=='biz')drawBiz();else if(drawer=='game')drawGame();else if(drawer=='menu')updMenu();else if(drawer=='chat')$('log').scrollTop=1e6;drawChart()}
+function redraw(){if(drawer=='biz')drawBiz();else if(drawer=='game')drawGame();else if(drawer=='menu')updMenu();else if(drawer=='cheat')drawCheat();else if(drawer=='chat')$('log').scrollTop=1e6;drawChart()}
 
 /* ---------- 🏢 negócios ---------- */
 function drawBiz(){
@@ -481,12 +481,14 @@ function buildMenu(){
  m.append(h('div',{id:'minfo',className:'m'}),
   h('details',{},h('summary',{},'🎨 Personagem'),lookUI(LK,lkCb),h('div',{className:'m',textContent:'🎩 Cartola: libera ao alcançar R$ 2.000 • 🧐 Monóculo: libera ao alcançar R$ 5.000 (carteira + banco). Depois de liberados, ficam seus.'})),
   h('div',{className:'f'},h('button',{id:'micb',textContent:'🎤 Ligar voz',onclick:mic})),
-  fcb('Mostrar o campo de visão dos guardas',!!FL.fov,v=>{FL.fov=v}),h('div',{id:'cheatbox'}));
+  fcb('Mostrar o campo de visão dos guardas',!!FL.fov,v=>{FL.fov=v}));
 }
 function updMenu(){
  $('minfo').textContent='Em circulação: '+R(lastTot)+' • Online: '+lastCnt+' • Sala: '+RN[room];
- const c=$('cheatbox');c.textContent='';
- if(priv.cheat)c.append(h('details',{open:true},h('summary',{},'🕹️ Trapaças'),h('div',{className:'f'},btn('💰 +R$ 100.000',()=>send({t:'cheat',k:'money'})),btn('⭐ Reputação 0',()=>send({t:'cheat',k:'rep0'})),btn('⭐ Reputação 100',()=>send({t:'cheat',k:'rep100'})),btn((priv.lucky?'✅':'⬜')+' Sorte garantida',()=>send({t:'cheat',k:'lucky'})),btn((priv.vip?'✅':'⬜')+' Acesso ao Clube Secreto',()=>send({t:'cheat',k:'vip'})))));
+}
+function drawCheat(){
+ const c=$('d-cheat');c.textContent='';if(!priv.cheat)return;
+ c.append(h('b',{},'🕹️ Trapaças'),h('div',{className:'f'},btn('💰 +R$ 100.000',()=>send({t:'cheat',k:'money'})),btn('⭐ Reputação 0',()=>send({t:'cheat',k:'rep0'})),btn('⭐ Reputação 100',()=>send({t:'cheat',k:'rep100'})),btn((priv.lucky?'✅':'⬜')+' Sorte garantida',()=>send({t:'cheat',k:'lucky'})),btn((priv.vip?'✅':'⬜')+' Acesso ao Clube Secreto',()=>send({t:'cheat',k:'vip'}))));
 }
 
 /* ---------- personagem (tela de entrada + menu) ---------- */
