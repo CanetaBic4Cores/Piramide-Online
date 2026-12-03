@@ -7,15 +7,18 @@ const UP = { loja: [300, 3], esc: [1000, 12], fab: [3000, 40] };            // c
 const RK = { bala: [10, 1.15, 'Revender bala na feira'], muamba: [45, 2.2, 'Muamba paraguaia na 25 de Março'],
   cripto: [70, 4, 'Cripto duvidosa'], carga: [85, 8, 'Carga misteriosa do porto'] };  // risco %, multiplicador
 const page = fs.readFileSync(path.join(__dirname, 'public', 'index.html'));
+const adminPage = (() => { try { return fs.readFileSync(path.join(__dirname, 'public', 'admin.html')); } catch { return Buffer.from('admin.html não encontrado'); } })();
 const editorPage = (() => { try { return fs.readFileSync(path.join(__dirname, 'public', 'editor.html')); } catch { return Buffer.from('editor.html não encontrado'); } })();
 const server = http.createServer((q, r) => {
   const u = q.url.split('?')[0];
   if (u === '/rooms.json') { r.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return r.end(JSON.stringify(RL, null, 1)); }
+  if (u.startsWith('/admin/')) return adminApi(q, r, u);
   r.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-  r.end(u === '/editor' ? editorPage : page);
+  r.end(u === '/editor' ? editorPage : u === '/admin' ? adminPage : page);
 });
 const wss = new WebSocketServer({ server });
 const tokens = new Map(), byId = new Map(), cos = new Map();
+const banned = new Set(), bannedNames = new Set();      // banimentos feitos pelo admin
 let coins = [], cid = 0, tk = 0;
 // ----- layouts das salas: lidos de rooms.json (editável em /editor) -----
 const DEFAULT_ROOMS = {"lobby": {"w": 20, "d": 16, "floor": "#8a6a4a", "wall": "#d8d2c4", "bg": "#1b2430", "door": {"wall": "N", "pos": 0, "w": 2}, "guards": 2, "see": 6.5, "ring": null, "boxes": [{"x": 0, "z": 0, "w": 7, "d": 2.6, "h": 1.1, "y": 0, "rot": 0, "kind": "", "face": "S", "c": "#3b2a1e"}]}, "cassino": {"w": 20, "d": 16, "floor": "#3a1050", "wall": "#6a2a8a", "bg": "#120818", "door": {"wall": "N", "pos": 0, "w": 2}, "guards": 2, "see": 6.5, "ring": null, "boxes": [{"x": -4, "z": 0, "w": 3, "d": 2, "h": 1.1, "y": 0, "rot": 0, "kind": "blackjack", "face": "S", "c": "#0a6a2a"}, {"x": 4, "z": 0, "w": 3, "d": 2, "h": 1.1, "y": 0, "rot": 0, "kind": "blackjack", "face": "S", "c": "#0a6a2a"}, {"x": -8, "z": -7.3, "w": 1, "d": 0.8, "h": 2, "y": 0, "rot": 0, "kind": "slot", "face": "S", "c": "#ff3366"}, {"x": -6, "z": -7.3, "w": 1, "d": 0.8, "h": 2, "y": 0, "rot": 0, "kind": "slot", "face": "S", "c": "#ff3366"}, {"x": -4, "z": -7.3, "w": 1, "d": 0.8, "h": 2, "y": 0, "rot": 0, "kind": "slot", "face": "S", "c": "#ff3366"}, {"x": 4, "z": -7.3, "w": 1, "d": 0.8, "h": 2, "y": 0, "rot": 0, "kind": "slot", "face": "S", "c": "#ff3366"}, {"x": 6, "z": -7.3, "w": 1, "d": 0.8, "h": 2, "y": 0, "rot": 0, "kind": "slot", "face": "S", "c": "#ff3366"}, {"x": 8, "z": -7.3, "w": 1, "d": 0.8, "h": 2, "y": 0, "rot": 0, "kind": "slot", "face": "S", "c": "#ff3366"}]}, "clube": {"w": 20, "d": 16, "floor": "#3a0a0a", "wall": "#1a0505", "bg": "#080202", "door": {"wall": "N", "pos": 0, "w": 2}, "guards": 2, "see": 10, "ring": {"x": 0, "z": 0, "w": 8, "d": 8}, "boxes": [{"x": 0, "z": 0, "w": 0.4, "d": 0.4, "h": 0.4, "y": 2.8, "rot": 0, "kind": "", "face": "S", "c": "#ffaa00"}]}, "banco": {"w": 20, "d": 16, "floor": "#b8b2a0", "wall": "#e8e2d0", "bg": "#202a36", "door": {"wall": "N", "pos": 0, "w": 2}, "guards": 2, "see": 6.5, "ring": null, "boxes": [{"x": 0, "z": -3, "w": 10, "d": 1.2, "h": 1.1, "y": 0, "rot": 0, "kind": "", "face": "S", "c": "#4a3b2a"}, {"x": 0, "z": -3, "w": 10.2, "d": 1.4, "h": 0.1, "y": 1.1, "rot": 0, "kind": "", "face": "S", "c": "#c9a227"}, {"x": -6, "z": -6, "w": 1.2, "d": 0.8, "h": 2, "y": 0, "rot": 0, "kind": "", "face": "S", "c": "#2a5a8a"}, {"x": 6, "z": -6, "w": 1.2, "d": 0.8, "h": 2, "y": 0, "rot": 0, "kind": "", "face": "S", "c": "#3a8a4a"}, {"x": 0, "z": 7.7, "w": 12, "d": 0.3, "h": 4, "y": 0.8, "rot": 0, "kind": "telao", "face": "N", "c": "#111418"}]}};
@@ -84,7 +87,7 @@ const online = () => [...byId.values()].filter(p => p.ws);
 const drop = (x, z, v, from, room) => { if (v > 0) coins.push({ id: ++cid, x: x + rnd(-.5, .5), z: z + rnd(-.5, .5), v, age: 0, from, room }); };
 const incOf = p => Object.entries((cos.get(p.id) || { up: {} }).up).reduce((s, [k, n]) => s + UP[k][1] * n, 0);
 const ucost = (c, k) => Math.ceil(UP[k][0] * Math.pow(1.15, c ? (c.up[k] || 0) : 0));   // +15% a cada compra
-const isCheat = p => p.name === 'Daniel Vorcaro' && !!cos.get(p.id) && cos.get(p.id).name === 'Banco Master LTDA';
+const isCheat = p => norm(p.name) === 'daniel vorcaro' && !!cos.get(p.id) && norm(cos.get(p.id).name) === 'banco master ltda';
 const lm = p => 0.5 + p.rep / 100;   // renda legítima: reputação 0 => x0,5 | 50 => x1 | 100 => x1,5
 const rm = p => 1.5 - p.rep / 100;   // lucro dos investimentos perigosos: 0 => x1,5 | 50 => x1 | 100 => x0,5
 const SKINS = ['#ffdbac', '#f0c8a0', '#e0ac69', '#c68642', '#8d5524', '#5c3a21'], HATS = ['nenhum', 'bone', 'gorro', 'coroa', 'cartola'], GLS = ['nenhum', 'redondo', 'quadrado', 'escuros', 'monoculo'], OUTFITS = ['camiseta', 'jaqueta', 'blazer'];
@@ -157,6 +160,76 @@ function pushCo() {
   all({ t: 'co', list: [...cos].map(([o, c]) => ({ o, on: byId.get(o).name, name: c.name, tre: c.tre, inv: c.inv, pub: !!c.pub, sym: c.sym })) });
 }
 
+// ----- painel de administração (/admin) -----
+// Login padrão pedido: joao987455 / senha123. Para trocar sem mexer no código, defina ADMIN_USER e ADMIN_PASS no servidor.
+const ADMIN_USER = process.env.ADMIN_USER || 'joao987455', ADMIN_PASS = process.env.ADMIN_PASS || 'senha123';
+const adminTokens = new Map(), loginFails = new Map();
+const hashEq = (a, b) => crypto.timingSafeEqual(crypto.createHash('sha256').update(String(a)).digest(), crypto.createHash('sha256').update(String(b)).digest());
+function adminState() {
+  return {
+    players: [...byId.values()].map(p => ({ id: p.id, name: p.name, online: !!p.ws, room: p.room, cash: p.cash, bank: p.bank, rep: p.rep, company: (cos.get(p.id) || {}).name || '', banned: banned.has(p.token) })),
+    companies: [...cos].map(([o, c]) => ({ owner: o, ownerName: byId.get(o).name, name: c.name, tre: c.tre, investors: Object.keys(c.inv).length, pub: !!c.pub, sym: c.sym || '' })),
+    stocks: [...stocks.values()].map(s => ({ sym: s.sym, name: s.name, price: s.price, npc: !!s.npc, owner: s.owner && byId.get(s.owner) ? byId.get(s.owner).name : '' }))
+  };
+}
+function adminAction(m) {      // devolve uma mensagem de erro ou null se deu certo
+  const val0 = v => { if (v === '' || v == null) return undefined; v = Math.floor(Number(v)); return Number.isFinite(v) && v >= 0 && v <= 1e12 ? v : NaN; };
+  if (m.a === 'money') {
+    const p = byId.get(m.id); if (!p) return 'Jogador não encontrado.';
+    const c = val0(m.cash), b = val0(m.bank);
+    if (Number.isNaN(c) || Number.isNaN(b)) return 'Valor inválido (use números inteiros de 0 a 1 trilhão).';
+    if (c !== undefined) p.cash = c; if (b !== undefined) p.bank = b;
+    send(p.ws, { t: 'feed', text: '🛠️ Um administrador ajustou o seu saldo.' }); pushPriv(p); return null;
+  }
+  if (m.a === 'kick') {
+    const p = byId.get(m.id); if (!p) return 'Jogador não encontrado.';
+    if (m.ban) { banned.add(p.token); bannedNames.add(norm(p.name)); }
+    const w = p.ws; p.ws = null; if (w) w.close(m.ban ? 4003 : 4002, 'kicked');
+    feed(`🛠️ ${p.name} foi ${m.ban ? 'banido' : 'expulso'} pelo administrador.`); return null;
+  }
+  if (m.a === 'unban') { const p = byId.get(m.id); if (!p) return 'Jogador não encontrado.'; banned.delete(p.token); bannedNames.delete(norm(p.name)); return null; }
+  if (m.a === 'delco') {
+    const c = cos.get(m.owner); if (!c) return 'Empresa não encontrada.';
+    for (const [id, v] of Object.entries(c.inv)) { const p = byId.get(id); if (p) { p.cash += v; pushPriv(p); } }   // investidores são reembolsados
+    if (c.pub) delist(c.sym);
+    cos.delete(m.owner); feed(`🛠️ A empresa "${c.name}" foi encerrada por um administrador. Os investidores foram reembolsados.`);
+    const o = byId.get(m.owner); if (o) pushPriv(o); pushCo(); return null;
+  }
+  if (m.a === 'price') {
+    const st = stocks.get(m.sym); if (!st) return 'Ação não encontrada.';
+    const v = Number(m.price); if (!(v >= 1 && v <= 1e6)) return 'Preço inválido (de 1 a 1.000.000).';
+    st.price = +v.toFixed(2); if (m.base && st.npc) st.base = st.price;
+    st.hist.push(st.price); if (st.hist.length > 240) st.hist.shift();
+    toBolsa({ t: 'mk', p: { [st.sym]: st.price } }); return null;
+  }
+  return 'Ação desconhecida.';
+}
+function adminApi(q, r, u) {
+  const out = (code, obj) => { r.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); r.end(JSON.stringify(obj)); };
+  if (q.method !== 'POST') return out(405, { error: 'Método inválido.' });
+  let body = '';
+  q.on('data', c => { body += c; if (body.length > 20000) q.destroy(); });
+  q.on('end', () => {
+    let m; try { m = JSON.parse(body || '{}'); } catch { return out(400, { error: 'JSON inválido.' }); }
+    const ip = String(q.headers['x-forwarded-for'] || q.socket.remoteAddress || '').split(',')[0].trim();
+    if (u === '/admin/login') {
+      const f = loginFails.get(ip) || { n: 0, until: 0 };
+      if (Date.now() < f.until) return out(429, { error: 'Muitas tentativas erradas. Aguarde 5 minutos.' });
+      if (hashEq(m.user, ADMIN_USER) && hashEq(m.pass, ADMIN_PASS)) {
+        loginFails.delete(ip); const t = crypto.randomBytes(24).toString('hex'); adminTokens.set(t, Date.now() + 12 * 3600e3); return out(200, { token: t });
+      }
+      f.n++; if (f.n >= 5) { f.until = Date.now() + 5 * 60e3; f.n = 0; } loginFails.set(ip, f);
+      return out(401, { error: 'Usuário ou senha incorretos.' });
+    }
+    const exp = adminTokens.get(m.token);
+    if (!exp || exp < Date.now()) { adminTokens.delete(m.token); return out(401, { error: 'Sessão expirada. Entre de novo.' }); }
+    if (u === '/admin/logout') { adminTokens.delete(m.token); return out(200, { ok: 1 }); }
+    if (u === '/admin/state') return out(200, adminState());
+    if (u === '/admin/action') { const err = adminAction(m); return err ? out(400, { error: err }) : out(200, { ok: 1, state: adminState() }); }
+    out(404, { error: 'Rota inexistente.' });
+  });
+}
+
 wss.on('connection', ws => {
   let me = null;
   const fail = t => send(ws, { t: 'err', text: t });
@@ -165,10 +238,12 @@ wss.on('connection', ws => {
     if (m.t === 'join') {
       if (me) return;   // ignora um segundo 'join' no mesmo socket
       let p = m.token && tokens.get(m.token);
+      if (p && banned.has(p.token)) { fail('Você foi banido pelo administrador.'); return ws.close(4003); }
       if (!p) {
         if (byId.size >= 100) { fail('Sala cheia.'); return ws.close(4001); }
         const name = String(m.name || 'Jogador').trim().slice(0, 16) || 'Jogador';
         if ([...byId.values()].some(o => norm(o.name) === norm(name))) { fail('Já existe um jogador com esse nome. Escolha outro.'); return ws.close(4001); }
+        if (bannedNames.has(norm(name))) { fail('Este nome foi banido.'); return ws.close(4003); }
         p = { token: crypto.randomUUID(), id: crypto.randomBytes(3).toString('hex'),
           name,
           x: doorInfo(RL.lobby).sx, z: doorInfo(RL.lobby).sz, ry: 0, cash: START, bank: 0, rep: 50, room: 'lobby', pend: [], bj: null, pos: {}, expels: 0,
@@ -177,6 +252,10 @@ wss.on('connection', ws => {
           jail: 0, warn: 0, sp: 0, talk: 0, last: 0, ws: null };
         tokens.set(p.token, p); byId.set(p.id, p);
         feed(`${p.name} entrou com ${money(START)}`);
+      }
+      if (m.name) {        // quem volta com o mesmo navegador pode trocar de nome, se o novo nome estiver livre
+        const nn = String(m.name).trim().slice(0, 16);
+        if (nn && nn !== p.name && !bannedNames.has(norm(nn)) && ![...byId.values()].some(o => o !== p && norm(o.name) === norm(nn))) p.name = nn;
       }
       if (p.ws && p.ws !== ws) p.ws.close(4000, 'replaced');
       p.ws = ws; me = p;
