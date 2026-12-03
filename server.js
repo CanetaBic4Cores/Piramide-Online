@@ -164,11 +164,13 @@ function pushCo() {
 // Login padrão pedido: joao987455 / senha123. Para trocar sem mexer no código, defina ADMIN_USER e ADMIN_PASS no servidor.
 const ADMIN_USER = process.env.ADMIN_USER || 'joao987455', ADMIN_PASS = process.env.ADMIN_PASS || 'senha123';
 const adminTokens = new Map(), loginFails = new Map();
+let adminMsgs = true;      // mensagens no chat sobre ações do administrador (ligado/desligado pelo painel)
 const hashEq = (a, b) => crypto.timingSafeEqual(crypto.createHash('sha256').update(String(a)).digest(), crypto.createHash('sha256').update(String(b)).digest());
 function adminState() {
   return {
     players: [...byId.values()].map(p => ({ id: p.id, name: p.name, online: !!p.ws, room: p.room, cash: p.cash, bank: p.bank, rep: p.rep, company: (cos.get(p.id) || {}).name || '', banned: banned.has(p.token) })),
     companies: [...cos].map(([o, c]) => ({ owner: o, ownerName: byId.get(o).name, name: c.name, tre: c.tre, investors: Object.keys(c.inv).length, pub: !!c.pub, sym: c.sym || '' })),
+    msgs: adminMsgs,
     stocks: [...stocks.values()].map(s => ({ sym: s.sym, name: s.name, price: s.price, npc: !!s.npc, owner: s.owner && byId.get(s.owner) ? byId.get(s.owner).name : '' }))
   };
 }
@@ -179,20 +181,22 @@ function adminAction(m) {      // devolve uma mensagem de erro ou null se deu ce
     const c = val0(m.cash), b = val0(m.bank);
     if (Number.isNaN(c) || Number.isNaN(b)) return 'Valor inválido (use números inteiros de 0 a 1 trilhão).';
     if (c !== undefined) p.cash = c; if (b !== undefined) p.bank = b;
-    send(p.ws, { t: 'feed', text: '🛠️ Um administrador ajustou o seu saldo.' }); pushPriv(p); return null;
+    if (adminMsgs) send(p.ws, { t: 'feed', text: '🛠️ Um administrador ajustou o seu saldo.' });
+    pushPriv(p); return null;
   }
   if (m.a === 'kick') {
     const p = byId.get(m.id); if (!p) return 'Jogador não encontrado.';
     if (m.ban) { banned.add(p.token); bannedNames.add(norm(p.name)); }
     const w = p.ws; p.ws = null; if (w) w.close(m.ban ? 4003 : 4002, 'kicked');
-    feed(`🛠️ ${p.name} foi ${m.ban ? 'banido' : 'expulso'} pelo administrador.`); return null;
+    if (adminMsgs) feed(`🛠️ ${p.name} foi ${m.ban ? 'banido' : 'expulso'} pelo administrador.`);
+    return null;
   }
   if (m.a === 'unban') { const p = byId.get(m.id); if (!p) return 'Jogador não encontrado.'; banned.delete(p.token); bannedNames.delete(norm(p.name)); return null; }
   if (m.a === 'delco') {
     const c = cos.get(m.owner); if (!c) return 'Empresa não encontrada.';
     for (const [id, v] of Object.entries(c.inv)) { const p = byId.get(id); if (p) { p.cash += v; pushPriv(p); } }   // investidores são reembolsados
     if (c.pub) delist(c.sym);
-    cos.delete(m.owner); feed(`🛠️ A empresa "${c.name}" foi encerrada por um administrador. Os investidores foram reembolsados.`);
+    cos.delete(m.owner); if (adminMsgs) feed(`🛠️ A empresa "${c.name}" foi encerrada por um administrador. Os investidores foram reembolsados.`);
     const o = byId.get(m.owner); if (o) pushPriv(o); pushCo(); return null;
   }
   if (m.a === 'price') {
@@ -202,6 +206,21 @@ function adminAction(m) {      // devolve uma mensagem de erro ou null se deu ce
     st.hist.push(st.price); if (st.hist.length > 240) st.hist.shift();
     toBolsa({ t: 'mk', p: { [st.sym]: st.price } }); return null;
   }
+  if (m.a === 'rep') {
+    const p = byId.get(m.id); if (!p) return 'Jogador não encontrado.';
+    const v = Math.round(Number(m.rep)); if (!(v >= 0 && v <= 100)) return 'Reputação inválida (0 a 100).';
+    p.rep = v; if (adminMsgs) send(p.ws, { t: 'feed', text: '🛠️ Um administrador alterou a sua reputação.' });
+    pushPriv(p); return null;
+  }
+  if (m.a === 'room') {
+    const p = byId.get(m.id); if (!p) return 'Jogador não encontrado.';
+    if (!ROOM_KEYS.includes(m.room)) return 'Sala inválida.';
+    if (p.room === m.room) return 'O jogador já está nessa sala.';
+    p.room = m.room; setSpawn(p); if (m.room === 'banco') send(p.ws, mkFull());      // o admin ignora a regra de acesso ao clube e da porta
+    if (adminMsgs) send(p.ws, { t: 'feed', text: '🛠️ Um administrador moveu você para outra sala.' });
+    pushPriv(p); return null;
+  }
+  if (m.a === 'msgs') { adminMsgs = !!m.on; return null; }
   return 'Ação desconhecida.';
 }
 function adminApi(q, r, u) {
